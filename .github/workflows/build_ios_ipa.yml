@@ -3,8 +3,7 @@ name: Build iTell iOS Unsigned IPA
 on:
   push:
     branches: [ main, master ]
-  workflow_dispatch:
-
+  workflow_disp
 jobs:
   build_ios:
     runs-on: macos-latest
