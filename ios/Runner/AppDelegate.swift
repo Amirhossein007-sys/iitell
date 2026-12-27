@@ -343,7 +343,8 @@ final class ItellIosManager: NSObject, CXProviderDelegate, CBCentralManagerDeleg
       if let args = call.arguments as? [String: Any],
          let callId = args["callId"] as? String,
          let uuid = activeCalls[callId] {
-        callController.request(CXTransaction(action: CXAnswerCallAction(call: uuid)), completionHandler: nil)
+        callController.request(CXTransaction(action: CXAnswerCallAction(call: uuid))) { _ in }
+
       } else {
         sendPlain(["type": "answer"])
         sendPlain(["type": "audio_start", "mode": "auto"])
@@ -1171,14 +1172,6 @@ final class ItellIosManager: NSObject, CXProviderDelegate, CBCentralManagerDeleg
     action.fulfill()
   }
 
-  func provider(_ provider: CXProvider, perform action: CXPlayDTMFAction) {
-    let digits = action.digits
-    if isLinkReady, !digits.isEmpty {
-      sendPlain(["type": "dtmf", "digit": digits])
-    }
-    action.fulfill()
-  }
-
   func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
     // CallKit owns activation: configure the category here, not before the answer.
     configureCallAudioSession()
@@ -1619,7 +1612,7 @@ final class ItellAudioRelay: NSObject {
   private func closeWebSocket() {
     lanProbeTimeout?.cancel()
     lanProbeTimeout = nil
-    wsTask?.cancel(with: .goingAway, timeout: 0.2)
+    wsTask?.cancel(with: .goingAway, reason: nil)
     wsTask = nil
     urlSession?.invalidateAndCancel()
     urlSession = nil
@@ -1793,7 +1786,7 @@ final class ItellAudioRelay: NSObject {
   private func makeBuffer(_ pcm: Data) -> AVAudioPCMBuffer? {
     guard pcm.count >= 2, let fmt = pcmFormat,
           let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(pcm.count / 2)),
-          let channel = buf.mutableInt16ChannelData?[0] else {
+          let channel = buf.int16ChannelData?[0] else {
       return nil
     }
     buf.frameLength = AVAudioFrameCount(pcm.count / 2)
@@ -1848,7 +1841,7 @@ final class ItellAudioRelay: NSObject {
         let frame = pendingOut.prefix(Self.lanFrameBytes)
         pendingOut.removeFirst(Self.lanFrameBytes)
         if let encrypted = encrypt(Data(frame)) {
-          wsTask?.send(.data(encrypted), completionHandler: nil)
+          wsTask?.send(.data(encrypted)) { _ in }
         }
       }
     } else {
