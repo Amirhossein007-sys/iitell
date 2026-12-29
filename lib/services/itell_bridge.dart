@@ -116,4 +116,43 @@ class ItellBridge {
   Future<bool> requestSync() async {
     return (await _method.invokeMethod<bool>('requestSync')) ?? false;
   }
+
+  // ---- Wireless debugging (ADB over Wi-Fi) ----
+
+  Future<Map<String, dynamic>> adbPair({
+    required String host,
+    required int port,
+    required String code,
+  }) async {
+    final res = await _method.invokeMapMethod<String, dynamic>('adbPair', {
+      'host': host,
+      'port': port,
+      'code': code,
+    });
+    return res ?? {'ok': false, 'message': 'خطای ناشناخته'};
+  }
+
+  Future<Map<String, dynamic>> adbConnect({String host = '', int port = 0}) async {
+    final res = await _method.invokeMapMethod<String, dynamic>('adbConnect', {
+      'host': host,
+      'port': port,
+    });
+    return res ?? {'ok': false, 'message': 'خطای ناشناخته'};
+  }
+
+  Future<void> adbDisconnect() async {
+    await _method.invokeMethod('adbDisconnect');
+  }
+
+  Future<Map<String, dynamic>> adbStatus() async {
+    final res = await _method.invokeMapMethod<String, dynamic>('adbStatus');
+    return res ?? {'connected': false, 'host': '', 'port': 0};
+  }
+
+  Future<Map<String, dynamic>> adbShell(String command) async {
+    final res = await _method.invokeMapMethod<String, dynamic>('adbShell', {
+      'command': command,
+    });
+    return res ?? {'ok': false, 'output': ''};
+  }
 }

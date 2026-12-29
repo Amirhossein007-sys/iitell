@@ -199,10 +199,20 @@ class ItellController extends ChangeNotifier {
   ItellDevice? device;
   bool bleConnected = false;
   bool bleScanning = false;
+  /// Native link phase: idle | scanning | connecting | discovering | handshaking | ready | error | bt_off | unauthorized
+  String blePhase = 'idle';
+  String bleDetail = '';
   int signal = 0; // 0..4
   int gatewayBattery = -1;
   bool gatewayShellReady = false;
   int selectedSimSlot = -1;
+
+  // Wireless debugging (ADB over Wi-Fi) state, driven by the native layer.
+  bool adbConnected = false;
+  String adbHost = '';
+  int adbPort = 0;
+  String adbLog = '';
+  bool adbBusy = false;
   final List<ItellSim> sims = [];
 
   /// Last user-facing error (cleared on the next successful action).
@@ -343,6 +353,8 @@ class ItellController extends ChangeNotifier {
     paired = false;
     bleConnected = false;
     bleScanning = false;
+    blePhase = 'idle';
+    bleDetail = '';
     signal = 0;
     gatewayBattery = -1;
     gatewayShellReady = false;
@@ -377,6 +389,8 @@ class ItellController extends ChangeNotifier {
       case 'ble_state':
         bleConnected = event['connected'] == true;
         bleScanning = event['scanning'] == true;
+        blePhase = event['phase']?.toString() ?? (bleConnected ? 'ready' : 'idle');
+        bleDetail = event['detail']?.toString() ?? '';
         if (!bleConnected) {
           signal = 0;
           if (callIsActive || ringingNumber != null) {
@@ -387,6 +401,9 @@ class ItellController extends ChangeNotifier {
         } else {
           lastError = null;
         }
+        break;
+      case 'ble_log':
+        bleDetail = event['message']?.toString() ?? bleDetail;
         break;
       case 'handshake_error':
         lastError = event['message']?.toString() ?? 'خطا در احراز هویت گیت‌وی';
@@ -475,6 +492,14 @@ class ItellController extends ChangeNotifier {
         audioRelayMode = event['mode']?.toString() ?? '';
         audioRelayMessage = event['message']?.toString();
         break;
+      case 'adb_state':
+        adbConnected = event['connected'] == true;
+        adbHost = event['host']?.toString() ?? '';
+        adbPort = (event['port'] as num?)?.toInt() ?? 0;
+        break;
+      case 'adb_log':
+        adbLog = event['message']?.toString() ?? adbLog;
+        break;
       case 'contacts':
         _ingestContacts(event);
         break;
@@ -490,6 +515,8 @@ class ItellController extends ChangeNotifier {
   /// Debug feed: never stores message bodies or other sensitive payloads.
   String _feedLine(Map<String, dynamic> event) {
     final time = DateTime.now().toIso8601String().substring(11, 19);
+    if (event['type'] == 'ble_log') return '$time  بلوتوث: ${event['message']}';
+    if (event['type'] == 'adb_log') return '$time  ADB: ${event['message']}';
     final safe = Map<String, dynamic>.from(event);
     safe.remove('body');
     safe.remove('sms');
@@ -779,6 +806,63 @@ class ItellController extends ChangeNotifier {
       return false;
     }
     return bridge.requestSync();
+  }
+
+  // ---- Wireless debugging (ADB over Wi-Fi) ----
+
+  Future<Map<String, dynamic>> adbPair({
+    required String host,
+    required int port,
+    required String code,
+  }) async {
+    adbBusy = true;
+    notifyListeners();
+    try {
+      final res = await bridge.adbPair(host: host, port: port, code: code);
+      adbLog = res['message']?.toString() ?? adbLog;
+      return res;
+    } catch (e) {
+      adbLog = 'خطا در جفت‌سازی ADB: $e';
+      return {'ok': false, 'message': adbLog};
+    } finally {
+      adbBusy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<Map<String, dynamic>> adbConnect({String host = '', int port = 0}) async {
+    adbBusy = true;
+    notifyListeners();
+    try {
+      final res = await bridge.adbConnect(host: host, port: port);
+      adbLog = res['message']?.toString() ?? adbLog;
+      if (res['ok'] == true) {
+        adbConnected = true;
+        if (host.isNotEmpty) adbHost = host;
+        if (port != 0) adbPort = port;
+      }
+      return res;
+    } catch (e) {
+      adbLog = 'خطا در اتصال ADB: $e';
+      return {'ok': false, 'message': adbLog};
+    } finally {
+      adbBusy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> adbDisconnect() async {
+    await bridge.adbDisconnect();
+    adbConnected = false;
+    notifyListeners();
+  }
+
+  Future<Map<String, dynamic>> adbShell(String command) async {
+    try {
+      return await bridge.adbShell(command);
+    } catch (e) {
+      return {'ok': false, 'output': '$e'};
+    }
   }
 
   @override

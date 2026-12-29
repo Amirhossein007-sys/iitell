@@ -102,7 +102,9 @@ class _HomeScreenState extends State<HomeScreen> {
               color: Theme.of(context).colorScheme.tertiaryContainer,
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
               child: Text(
-                'گوشی اندروید روت نیست: تماس و پیامک منتقل می‌شود، اما صدای مکالمه معمولاً فقط روی گوشی اندروید شنیده می‌شود.',
+                c.adbConnected
+                    ? 'حالت Wireless Debugging فعال است؛ در تماس بعدی صدای مکالمه از مسیر ADB منتقل می‌شود.'
+                    : 'گوشی اندروید روت نیست: تماس و پیامک منتقل می‌شود. برای صدای مکالمه بدون روت، «اشکال‌زدایی بی‌سیم» را در تب «اتصالات» راه‌اندازی کنید.',
                 style: TextStyle(
                   fontSize: 12,
                   color: Theme.of(context).colorScheme.onTertiaryContainer,
@@ -143,7 +145,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final cs = Theme.of(context).colorScheme;
     final label = c.bleConnected
         ? 'متصل${c.device != null ? ' • ${c.device!.name}' : ''}'
-        : (c.bleScanning ? 'در حال جستجوی گوشی اندروید…' : 'قطع');
+        : (c.bleDetail.isNotEmpty
+            ? c.bleDetail
+            : (c.bleScanning ? 'در حال جستجوی گوشی اندروید…' : 'قطع'));
     final color = c.bleConnected ? Colors.green : cs.onSurfaceVariant;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -621,7 +625,11 @@ class _HomeScreenState extends State<HomeScreen> {
                           Text(c.device?.name ?? 'Android',
                               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                           Text(
-                            c.bleConnected ? 'اتصال BLE فعال' : (c.bleScanning ? 'در حال جستجو…' : 'قطع'),
+                            c.bleConnected
+                                ? 'اتصال BLE فعال'
+                                : (c.bleDetail.isNotEmpty
+                                    ? c.bleDetail
+                                    : (c.bleScanning ? 'در حال جستجو…' : 'قطع')),
                             style: TextStyle(fontSize: 12, color: c.bleConnected ? Colors.green : cs.onSurfaceVariant),
                           ),
                         ],
@@ -679,6 +687,65 @@ class _HomeScreenState extends State<HomeScreen> {
         Card(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
           child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.usb_rounded, color: c.adbConnected ? Colors.green : cs.onSurfaceVariant),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'اشکال‌زدایی بی‌سیم (Wireless Debugging)',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  c.adbConnected
+                      ? 'ADB متصل است${c.adbHost.isNotEmpty ? ' • ${c.adbHost}:${c.adbPort}' : ''}'
+                      : 'با این حالت صدای مکالمه بدون روت از طریق ADB منتقل می‌شود و دسترسی‌های گیت‌وی خودکار تنظیم می‌شوند.',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: c.adbConnected ? Colors.green : cs.onSurfaceVariant,
+                  ),
+                ),
+                if (c.adbLog.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    c.adbLog,
+                    style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    FilledButton.icon(
+                      onPressed: () => _showAdbSheet(context, c),
+                      icon: const Icon(Icons.link_rounded, size: 18),
+                      label: Text(c.adbConnected ? 'مدیریت اتصال ADB' : 'جفت‌سازی / اتصال'),
+                    ),
+                    const SizedBox(width: 10),
+                    if (c.adbConnected)
+                      OutlinedButton.icon(
+                        onPressed: c.adbBusy ? null : () => c.adbDisconnect(),
+                        icon: const Icon(Icons.link_off_rounded, size: 18),
+                        label: const Text('قطع'),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        Card(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          child: Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -697,6 +764,187 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  void _showAdbSheet(BuildContext context, ItellController c) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => _AdbSheet(controller: c),
+    );
+  }
+}
+
+class _AdbSheet extends StatefulWidget {
+  final ItellController controller;
+  const _AdbSheet({required this.controller});
+
+  @override
+  State<_AdbSheet> createState() => _AdbSheetState();
+}
+
+class _AdbSheetState extends State<_AdbSheet> {
+  final _hostCtrl = TextEditingController();
+  final _codeCtrl = TextEditingController();
+  String? _msg;
+
+  @override
+  void dispose() {
+    _hostCtrl.dispose();
+    _codeCtrl.dispose();
+    super.dispose();
+  }
+
+  (String, int)? _parseHostPort(String raw) {
+    final s = raw.trim().replaceAll(' ', '');
+    if (s.isEmpty) return null;
+    final idx = s.lastIndexOf(':');
+    if (idx <= 0 || idx == s.length - 1) return null;
+    final host = s.substring(0, idx);
+    final port = int.tryParse(s.substring(idx + 1));
+    if (port == null || port <= 0 || port > 65535) return null;
+    return (host, port);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.controller;
+    return ListenableBuilder(
+      listenable: c,
+      builder: (ctx, _) {
+        final cs = Theme.of(ctx).colorScheme;
+        final busy = c.adbBusy;
+        final msg = _msg ?? c.adbLog;
+        return Padding(
+          padding: EdgeInsets.fromLTRB(18, 0, 18, 18 + MediaQuery.of(ctx).viewInsets.bottom),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'اتصال با Wireless Debugging',
+                  style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  '۱) روی اندروید: تنظیمات ← گزینه‌های برنامه‌نویس ← «اشکال‌زدایی بی‌سیم» را روشن کنید.\n'
+                  '۲) «جفت‌سازی دستگاه با کد جفت‌سازی» را بزنید؛ IP:پورت و کد ۶ رقمی نمایش داده می‌شود.\n'
+                  '۳) همان IP:پورت و کد را اینجا وارد کنید و «جفت‌سازی و اتصال» را بزنید.\n'
+                  '۴) پس از جفت‌سازی، برنامه پورت اتصال را خودش روی شبکه پیدا می‌کند؛ اگر پیدا نشد، IP:پورت صفحهٔ اصلی «اشکال‌زدایی بی‌سیم» را وارد و «اتصال خودکار/اتصال» را بزنید.',
+                  style: TextStyle(fontSize: 12.5),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _hostCtrl,
+                  textDirection: TextDirection.ltr,
+                  keyboardType: TextInputType.url,
+                  decoration: const InputDecoration(
+                    labelText: 'IP:پورت (مثلاً 192.168.1.20:37421)',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _codeCtrl,
+                  textDirection: TextDirection.ltr,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'کد ۶ رقمی جفت‌سازی',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                if (msg != null && msg.isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: cs.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(msg, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+                  ),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: busy
+                      ? null
+                      : () async {
+                          final parsed = _parseHostPort(_hostCtrl.text);
+                          if (parsed == null) {
+                            setState(() => _msg = 'IP:پورت را به شکل 192.168.1.20:37421 وارد کنید');
+                            return;
+                          }
+                          final code = _codeCtrl.text.trim();
+                          if (code.length < 4) {
+                            setState(() => _msg = 'کد جفت‌سازی ۶ رقمی را وارد کنید');
+                            return;
+                          }
+                          setState(() => _msg = 'در حال جفت‌سازی…');
+                          final pair = await c.adbPair(host: parsed.$1, port: parsed.$2, code: code);
+                          if (pair['ok'] != true) {
+                            setState(() => _msg = pair['message']?.toString() ?? 'جفت‌سازی ناموفق بود');
+                            return;
+                          }
+                          setState(() => _msg = 'جفت‌سازی موفق بود؛ در حال اتصال…');
+                          final conn = await c.adbConnect(host: parsed.$1, port: 0);
+                          setState(() => _msg = conn['message']?.toString() ?? '');
+                        },
+                  icon: busy
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.lock_open_rounded, size: 18),
+                  label: const Text('جفت‌سازی و اتصال'),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: busy
+                      ? null
+                      : () async {
+                          final parsed = _parseHostPort(_hostCtrl.text);
+                          if (parsed == null) {
+                            setState(() => _msg = 'IP:پورت صفحهٔ اصلی «اشکال‌زدایی بی‌سیم» را وارد کنید');
+                            return;
+                          }
+                          setState(() => _msg = 'در حال اتصال به ${parsed.$1}:${parsed.$2}…');
+                          final conn = await c.adbConnect(host: parsed.$1, port: parsed.$2);
+                          setState(() => _msg = conn['message']?.toString() ?? '');
+                        },
+                  icon: const Icon(Icons.link_rounded, size: 18),
+                  label: const Text('اتصال با IP:پورت وارد شده (پورت صفحهٔ اصلی)'),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: busy
+                      ? null
+                      : () async {
+                          setState(() => _msg = 'در حال جستجوی پورت اتصال روی شبکه…');
+                          final conn = await c.adbConnect();
+                          setState(() => _msg = conn['message']?.toString() ?? '');
+                        },
+                  icon: const Icon(Icons.wifi_find_rounded, size: 18),
+                  label: const Text('اتصال خودکار (پیدا کردن پورت با mDNS)'),
+                ),
+                if (c.adbConnected) ...[
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: busy
+                        ? null
+                        : () async {
+                            await c.adbDisconnect();
+                            setState(() => _msg = 'اتصال ADB قطع شد');
+                          },
+                    icon: const Icon(Icons.link_off_rounded, size: 18),
+                    label: const Text('قطع اتصال ADB'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

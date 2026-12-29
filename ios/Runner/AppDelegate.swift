@@ -17,6 +17,7 @@ import UserNotifications
   ) -> Bool {
     UNUserNotificationCenter.current().delegate = manager
     manager.restoreSavedConfig()
+    manager.setupAdbBridge()
     if manager.linkEnabled {
       manager.startLink()
     }
@@ -42,6 +43,7 @@ final class ItellIosManager: NSObject, CXProviderDelegate, CBCentralManagerDeleg
     static let rxFromGatewayUUID = CBUUID(string: "7e1a0002-5b8f-4c2a-9d3e-2f6a1b0c9d01")
     static let txToGatewayUUID = CBUUID(string: "7e1a0003-5b8f-4c2a-9d3e-2f6a1b0c9d01")
     static let hkdfInfo = Data("itell-link-v1".utf8)
+    static let nameSpaceUUID = CBUUID(string: "0000FFB0-0000-1000-8000-00805F9B34FB")
     static let pingInterval: TimeInterval = 15
   }
 
@@ -74,7 +76,14 @@ final class ItellIosManager: NSObject, CXProviderDelegate, CBCentralManagerDeleg
   private var reconnectWorkItem: DispatchWorkItem?
   private var pingTimer: Timer?
   private var handshakeBackupWorkItem: DispatchWorkItem?
-  private var scanTimeoutWorkItem: DispatchWorkItem?
+  private var handshakeRetryWorkItem: DispatchWorkItem?
+  private var handshakeAttempts = 0
+  private var discoveryAttempts = 0
+  private var discoveryRetryWorkItem: DispatchWorkItem?
+  private var scanCycleWorkItem: DispatchWorkItem?
+  private var unfilteredScan = false
+  private var blePhase = "idle" // idle | bt_off | unauthorized | scanning | connecting | discovering | handshaking | ready | error
+  private var bleDetail = ""
 
   // CallKit
   private let callProvider: CXProvider
@@ -239,8 +248,18 @@ final class ItellIosManager: NSObject, CXProviderDelegate, CBCentralManagerDeleg
     emitDict([
       "type": "ble_state",
       "connected": isLinkReady,
-      "scanning": centralManager?.isScanning ?? false
+      "scanning": centralManager?.isScanning ?? false,
+      "phase": blePhase,
+      "detail": bleDetail
     ])
+  }
+
+  /// Debug/diagnostic line for the in-app event feed (helps field debugging).
+  private func bleLog(_ message: String, phase: String? = nil) {
+    bleDetail = message
+    if let p = phase { blePhase = p }
+    emitDict(["type": "ble_log", "message": message])
+    emitBleState()
   }
 
   // MARK: - Method channel
@@ -409,9 +428,71 @@ final class ItellIosManager: NSObject, CXProviderDelegate, CBCentralManagerDeleg
       sendPlain(["type": "sync"])
       result(true)
 
+    case "adbPair":
+      if let args = call.arguments as? [String: Any],
+         let host = args["host"] as? String, !host.isEmpty,
+         let port = (args["port"] as? NSNumber)?.uint16Value, port != 0,
+         let code = args["code"] as? String, !code.isEmpty {
+        ItellAdbManager.shared.pair(host: host, port: port, code: code) { ok, msg in
+          result(["ok": ok, "message": msg])
+        }
+      } else {
+        result(["ok": false, "message": "IP، پورت و کد جفت‌سازی لازم است"])
+      }
+
+    case "adbConnect":
+      let args = call.arguments as? [String: Any]
+      let host = args?["host"] as? String ?? ""
+      let port = (args?["port"] as? NSNumber)?.uint16Value ?? 0
+      ItellAdbManager.shared.connect(host: host, port: port) { ok, msg in
+        result(["ok": ok, "message": msg])
+      }
+
+    case "adbDisconnect":
+      ItellAdbManager.shared.disconnect()
+      result(true)
+
+    case "adbStatus":
+      result(ItellAdbManager.shared.status())
+
+    case "adbShell":
+      if let args = call.arguments as? [String: Any],
+         let cmd = args["command"] as? String, !cmd.isEmpty {
+        ItellAdbManager.shared.runShell(cmd) { ok, out in
+          result(["ok": ok, "output": out])
+        }
+      } else {
+        result(["ok": false, "output": ""])
+      }
+
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+
+  // MARK: - Wireless debugging (ADB over Wi-Fi) bridge
+
+  func setupAdbBridge() {
+    let adb = ItellAdbManager.shared
+    adb.onLog = { [weak self] msg in
+      self?.emitDict(["type": "adb_log", "message": msg])
+    }
+    adb.onStateChanged = { [weak self] in
+      self?.emitAdbState()
+      self?.syncAdbReady()
+    }
+  }
+
+  private func emitAdbState() {
+    var d = ItellAdbManager.shared.status()
+    d["type"] = "adb_state"
+    emitDict(d)
+  }
+
+  /// Tells the gateway whether an ADB shell is available (used for the call-audio helper).
+  private func syncAdbReady() {
+    guard isLinkReady else { return }
+    sendPlain(["type": "adb_ready", "shell": ItellAdbManager.shared.connected])
   }
 
   // MARK: - Notifications
@@ -452,10 +533,14 @@ final class ItellIosManager: NSObject, CXProviderDelegate, CBCentralManagerDeleg
   }
 
   func stopLink() {
-    scanTimeoutWorkItem?.cancel()
-    scanTimeoutWorkItem = nil
+    scanCycleWorkItem?.cancel()
+    scanCycleWorkItem = nil
+    discoveryRetryWorkItem?.cancel()
+    discoveryRetryWorkItem = nil
     handshakeBackupWorkItem?.cancel()
     handshakeBackupWorkItem = nil
+    handshakeRetryWorkItem?.cancel()
+    handshakeRetryWorkItem = nil
     reconnectWorkItem?.cancel()
     reconnectWorkItem = nil
     pingTimer?.invalidate()
@@ -473,37 +558,77 @@ final class ItellIosManager: NSObject, CXProviderDelegate, CBCentralManagerDeleg
     bleTxQueue.removeAll()
     pendingPlainChunks.removeAll()
     pendingChunkTime.removeAll()
+    unfilteredScan = false
+    blePhase = "idle"
+    bleDetail = ""
     emitBleState()
   }
 
+  /// Scans for the gateway. Cycle: 10 s filtered by service UUID, then (app in the
+  /// foreground only) 10 s unfiltered with manual matching, repeated until connected.
+  /// The unfiltered pass catches gateways whose advertisement the stack cannot match
+  /// against the 128-bit UUID filter (seen on some Android OEM stacks).
   private func scanForGateway(force: Bool) {
-    guard let cm = centralManager, cm.state == .poweredOn else { return }
+    guard let cm = centralManager, cm.state == .poweredOn, linkEnabled else { return }
     if peripheral?.state == .connected && handshakeDone { return }
-
-    if !force,
-       let saved = UserDefaults.standard.string(forKey: "itell_peripheral_uuid"),
-       let uuid = UUID(uuidString: saved),
-       let known = cm.retrievePeripherals(withIdentifiers: [uuid]).first {
-      peripheral = known
-      known.delegate = self
-      cm.connect(known, options: nil)
-      emitBleState()
+    if peripheral?.state == .connecting { return }
+    if !force, let p = peripheral, p.state == .connected {
+      p.discoverServices([ItellProtocolConfig.serviceUUID])
       return
     }
 
-    scanTimeoutWorkItem?.cancel()
-    cm.scanForPeripherals(
-      withServices: [ItellProtocolConfig.serviceUUID],
-      options: [CBCentralManagerScanOptionAllowDuplicatesKey: false]
-    )
+    scanCycleWorkItem?.cancel()
+    scanCycleWorkItem = nil
+    unfilteredScan = false
+    startScanPass()
+  }
+
+  private func isAppActive() -> Bool {
+    if Thread.isMainThread { return UIApplication.shared.applicationState == .active }
+    return DispatchQueue.main.sync { UIApplication.shared.applicationState == .active }
+  }
+
+  private func startScanPass() {
+    guard let cm = centralManager, cm.state == .poweredOn, linkEnabled else { return }
+    if peripheral?.state == .connected || peripheral?.state == .connecting {
+      cm.stopScan()
+      return
+    }
+    let unfiltered = unfilteredScan && isAppActive()
+    let options: [String: Any] = [CBCentralManagerScanOptionAllowDuplicatesKey: false]
+    if unfiltered {
+      // Background scanning must filter by service; the unfiltered pass is foreground-only.
+      cm.scanForPeripherals(withServices: nil, options: options)
+      bleLog("جستجوی گستردهٔ بلوتوث (بدون فیلتر)…", phase: "scanning")
+    } else {
+      cm.scanForPeripherals(withServices: [ItellProtocolConfig.serviceUUID], options: options)
+      bleLog(unfilteredScan ? "جستجوی بلوتوث…" : "در حال جستجوی گوشی اندروید…", phase: "scanning")
+    }
     emitBleState()
     let work = DispatchWorkItem { [weak self] in
-      guard let self = self, self.centralManager?.isScanning == true else { return }
+      guard let self = self, self.linkEnabled, self.centralManager?.isScanning == true else { return }
       self.centralManager?.stopScan()
       self.emitBleState()
+      self.unfilteredScan.toggle()
+      let next = DispatchWorkItem { [weak self] in self?.startScanPass() }
+      self.scanCycleWorkItem = next
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: next)
     }
-    scanTimeoutWorkItem = work
-    DispatchQueue.main.asyncAfter(deadline: .now() + 25.0, execute: work)
+    scanCycleWorkItem = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 10.0, execute: work)
+  }
+
+  private func advertisementMatches(_ advertisementData: [String: Any], peripheral: CBPeripheral) -> Bool {
+    if let uuids = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID],
+       uuids.contains(ItellProtocolConfig.serviceUUID) {
+      return true
+    }
+    if let data = advertisementData[CBAdvertisementDataServiceDataKey] as? [CBUUID: Data],
+       data[ItellProtocolConfig.nameSpaceUUID] != nil {
+      return true
+    }
+    let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name ?? ""
+    return name.hasPrefix("iTell-GW")
   }
 
   // MARK: - CBCentralManagerDelegate
@@ -518,16 +643,29 @@ final class ItellIosManager: NSObject, CXProviderDelegate, CBCentralManagerDeleg
   }
 
   func centralManagerDidUpdateState(_ central: CBCentralManager) {
-    if central.state == .poweredOn && linkEnabled {
-      if let p = peripheral {
-        if p.state == .connected {
-          p.discoverServices([ItellProtocolConfig.serviceUUID])
+    switch central.state {
+    case .poweredOn:
+      blePhase = blePhase == "ready" ? "ready" : "idle"
+      bleDetail = ""
+      if linkEnabled {
+        if let p = peripheral {
+          if p.state == .connected {
+            p.discoverServices([ItellProtocolConfig.serviceUUID])
+          } else {
+            scanForGateway(force: true)
+          }
         } else {
-          central.connect(p, options: nil)
+          scanForGateway(force: true)
         }
-      } else {
-        scanForGateway(force: false)
       }
+    case .poweredOff:
+      bleLog("بلوتوث آیفون خاموش است؛ آن را روشن کنید.", phase: "bt_off")
+    case .unauthorized:
+      bleLog("اجازهٔ بلوتوث به برنامه داده نشده است (تنظیمات → حریم خصوصی → بلوتوث).", phase: "unauthorized")
+    case .unsupported:
+      bleLog("این دستگاه از بلوتوث پشتیبانی نمی‌کند.", phase: "unsupported")
+    default:
+      bleLog("در انتظار روشن شدن بلوتوث…", phase: "idle")
     }
     emitBleState()
   }
@@ -538,21 +676,45 @@ final class ItellIosManager: NSObject, CXProviderDelegate, CBCentralManagerDeleg
     advertisementData: [String: Any],
     rssi RSSI: NSNumber
   ) {
-    scanTimeoutWorkItem?.cancel()
-    scanTimeoutWorkItem = nil
+    guard linkEnabled, handshakeDone == false || self.peripheral?.state != .connected else { return }
+    if self.peripheral?.state == .connecting, self.peripheral?.identifier != peripheral.identifier { return }
+    if !advertisementMatches(advertisementData, peripheral: peripheral) { return }
+    if let current = self.peripheral, current.identifier != peripheral.identifier, current.state == .connected {
+      return
+    }
+    scanCycleWorkItem?.cancel()
+    scanCycleWorkItem = nil
     self.peripheral = peripheral
     peripheral.delegate = self
     UserDefaults.standard.set(peripheral.identifier.uuidString, forKey: "itell_peripheral_uuid")
     central.stopScan()
+    bleLog("گوشی اندروید پیدا شد؛ در حال اتصال…", phase: "connecting")
     central.connect(peripheral, options: nil)
+  }
+
+  func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+    guard self.peripheral?.identifier == peripheral.identifier else { return }
+    bleLog("اتصال به گوشی اندروید برقرار نشد؛ تلاش مجدد… (\(error?.localizedDescription ?? ""))", phase: "scanning")
+    self.peripheral = nil
+    notifyCharacteristic = nil
+    writeCharacteristic = nil
+    guard linkEnabled else { return }
+    let work = DispatchWorkItem { [weak self] in self?.scanForGateway(force: true) }
+    scanCycleWorkItem = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
   }
 
   func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
     peripheral.delegate = self
     handshakeDone = false
     sessionEncKey = nil
+    privateKey = nil
     reconnectAttempts = 0
     bleTxQueue.removeAll()
+    discoveryAttempts = 0
+    notifyCharacteristic = nil
+    writeCharacteristic = nil
+    bleLog("متصل شد؛ در حال شناسایی سرویس…", phase: "discovering")
     peripheral.discoverServices([ItellProtocolConfig.serviceUUID])
     emitBleState()
   }
@@ -567,10 +729,20 @@ final class ItellIosManager: NSObject, CXProviderDelegate, CBCentralManagerDeleg
       bleTxQueue.removeAll()
       pendingPlainChunks.removeAll()
       pendingChunkTime.removeAll()
+      handshakeAttempts = 0
+      discoveryAttempts = 0
       handshakeBackupWorkItem?.cancel()
       handshakeBackupWorkItem = nil
+      handshakeRetryWorkItem?.cancel()
+      handshakeRetryWorkItem = nil
+      discoveryRetryWorkItem?.cancel()
+      discoveryRetryWorkItem = nil
       pingTimer?.invalidate()
       pingTimer = nil
+      bleLog(
+        error == nil ? "اتصال بلوتوث قطع شد؛ در حال اتصال مجدد…" : "اتصال بلوتوث قطع شد (\(error!.localizedDescription))؛ تلاش مجدد…",
+        phase: "scanning"
+      )
       emitBleState()
       guard linkEnabled else { return }
       // Exponential backoff so a powered-off gateway cannot drain the battery,
@@ -599,6 +771,38 @@ final class ItellIosManager: NSObject, CXProviderDelegate, CBCentralManagerDeleg
   // MARK: - CBPeripheralDelegate
 
   func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+    guard self.peripheral?.identifier == peripheral.identifier else { return }
+    let found = (peripheral.services ?? []).contains { $0.uuid == ItellProtocolConfig.serviceUUID }
+    if !found || error != nil {
+      // The gateway may have been connected before its GATT table was registered.
+      discoveryAttempts += 1
+      if discoveryAttempts <= 4 {
+        bleLog("سرویس پیدا نشد؛ تلاش مجدد (\(discoveryAttempts)/4)…", phase: "discovering")
+        discoveryRetryWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self, weak peripheral] in
+          guard let p = peripheral, p.state == .connected else { return }
+          p.discoverServices([ItellProtocolConfig.serviceUUID])
+          _ = self
+        }
+        discoveryRetryWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+      } else {
+        bleLog("گوشی وصل شد اما سرویس iTell را ارائه نمی‌کند؛ اتصال دوباره برقرار می‌شود.", phase: "error")
+        discoveryRetryWorkItem?.cancel()
+        discoveryRetryWorkItem = nil
+        let work = DispatchWorkItem { [weak self] in
+          guard let self = self, let p = self.peripheral else { return }
+          self.centralManager?.cancelPeripheralConnection(p)
+          self.peripheral = nil
+          self.scanForGateway(force: true)
+        }
+        discoveryRetryWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: work)
+      }
+      return
+    }
+    discoveryRetryWorkItem?.cancel()
+    discoveryRetryWorkItem = nil
     for svc in peripheral.services ?? [] where svc.uuid == ItellProtocolConfig.serviceUUID {
       peripheral.discoverCharacteristics(
         [ItellProtocolConfig.rxFromGatewayUUID, ItellProtocolConfig.txToGatewayUUID],
@@ -608,6 +812,7 @@ final class ItellIosManager: NSObject, CXProviderDelegate, CBCentralManagerDeleg
   }
 
   func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+    guard service.uuid == ItellProtocolConfig.serviceUUID else { return }
     for c in service.characteristics ?? [] {
       if c.uuid == ItellProtocolConfig.rxFromGatewayUUID {
         notifyCharacteristic = c
@@ -618,12 +823,20 @@ final class ItellIosManager: NSObject, CXProviderDelegate, CBCentralManagerDeleg
     }
     emitBleState()
     if notifyCharacteristic != nil && writeCharacteristic != nil {
+      bleLog("در حال هندشیک امن…", phase: "handshaking")
+      // Start once notifications are confirmed; a short backup timer covers stacks
+      // that report isNotifying before the delegate callback arrives.
       handshakeBackupWorkItem?.cancel()
-      let work = DispatchWorkItem { [weak self] in
-        self?.beginHandshakeIfNeeded()
-      }
+      let work = DispatchWorkItem { [weak self] in self?.beginHandshakeIfNeeded() }
       handshakeBackupWorkItem = work
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    } else if error != nil || notifyCharacteristic == nil || writeCharacteristic == nil {
+      bleLog("ویژگی‌های سرویس بلوتوث کامل نیستند؛ اتصال دوباره برقرار می‌شود.", phase: "error")
+      let work = DispatchWorkItem { [weak self] in
+        guard let self = self, let p = self.peripheral else { return }
+        self.centralManager?.cancelPeripheralConnection(p)
+      }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: work)
     }
   }
 
@@ -632,17 +845,49 @@ final class ItellIosManager: NSObject, CXProviderDelegate, CBCentralManagerDeleg
     didUpdateNotificationStateFor characteristic: CBCharacteristic,
     error: Error?
   ) {
-    guard characteristic.uuid == ItellProtocolConfig.rxFromGatewayUUID,
-          characteristic.isNotifying else { return }
+    guard characteristic.uuid == ItellProtocolConfig.rxFromGatewayUUID else { return }
+    if let e = error {
+      bleLog("فعال‌سازی دریافت نوتیفیکیشن ناموفق بود: \(e.localizedDescription)", phase: "error")
+      return
+    }
+    guard characteristic.isNotifying else { return }
     handshakeBackupWorkItem?.cancel()
     handshakeBackupWorkItem = nil
     beginHandshakeIfNeeded()
+    scheduleHandshakeRetry()
   }
 
   func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
-    guard characteristic.uuid == ItellProtocolConfig.rxFromGatewayUUID,
-          let data = characteristic.value, data.count >= 4 else { return }
+    guard characteristic.uuid == ItellProtocolConfig.rxFromGatewayUUID else { return }
+    if let e = error {
+      bleLog("خطا در دریافت دادهٔ بلوتوث: \(e.localizedDescription)")
+      return
+    }
+    guard let data = characteristic.value, data.count >= 4 else { return }
     ingestChunk(data)
+  }
+
+  func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+    if let e = error {
+      bleLog("ارسال به گوشی اندروید ناموفق بود: \(e.localizedDescription)")
+    }
+  }
+
+  /// The hello is retried every 3 s (with a fresh key each time) until the gateway answers.
+  private func scheduleHandshakeRetry() {
+    handshakeRetryWorkItem?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      guard let self = self, self.linkEnabled, !self.handshakeDone else { return }
+      if self.handshakeAttempts >= 10 {
+        self.bleLog("گیت‌وی به هندشیک پاسخ نداد؛ اتصال دوباره برقرار می‌شود.", phase: "error")
+        if let p = self.peripheral { self.centralManager?.cancelPeripheralConnection(p) }
+        return
+      }
+      self.beginHandshakeIfNeeded()
+      self.scheduleHandshakeRetry()
+    }
+    handshakeRetryWorkItem = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: work)
   }
 
   func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
@@ -760,7 +1005,11 @@ final class ItellIosManager: NSObject, CXProviderDelegate, CBCentralManagerDeleg
   // MARK: - Session crypto (ECDH secp256r1 + HKDF-SHA256 + AES-GCM)
 
   private func beginHandshakeIfNeeded() {
-    guard let psk = psk, !handshakeDone, writeCharacteristic != nil else { return }
+    guard let psk = psk, !handshakeDone,
+          writeCharacteristic != nil,
+          notifyCharacteristic?.isNotifying == true,
+          let p = peripheral, p.state == .connected else { return }
+    handshakeAttempts += 1
     let key = P256.KeyAgreement.PrivateKey()
     privateKey = key
     var nonce = [UInt8](repeating: 0, count: 16)
@@ -774,6 +1023,7 @@ final class ItellIosManager: NSObject, CXProviderDelegate, CBCentralManagerDeleg
       for: proofInput,
       using: SymmetricKey(data: psk)
     )
+    bleLog("ارسال درخواست هندشیک به گیت‌وی (\(handshakeAttempts))…", phase: "handshaking")
     sendPlain([
       "type": "hello",
       "op": "hello",
@@ -941,6 +1191,12 @@ final class ItellIosManager: NSObject, CXProviderDelegate, CBCentralManagerDeleg
       }
       emitDict(json)
 
+    case "adb_launch_agent":
+      let port = (json["port"] as? NSNumber)?.intValue ?? 0
+      if port > 0 {
+        ItellAdbManager.shared.launchAudioAgent(port: port)
+      }
+
     default:
       emitDict(["type": type.isEmpty ? "unknown" : type])
     }
@@ -991,12 +1247,18 @@ final class ItellIosManager: NSObject, CXProviderDelegate, CBCentralManagerDeleg
     sessionEncKey = okm
     handshakeDone = true
     privateKey = nil
-    emitBleState()
+    handshakeAttempts = 0
+    handshakeRetryWorkItem?.cancel()
+    handshakeRetryWorkItem = nil
+    handshakeBackupWorkItem?.cancel()
+    handshakeBackupWorkItem = nil
+    bleLog("اتصال امن با گوشی اندروید برقرار شد ✓", phase: "ready")
     emitDict(["type": "handshake_ok"])
 
     startPingTimer()
     peripheral?.readRSSI()
     sendPlain(["type": "sync"])
+    syncAdbReady()
   }
 
   private func startPingTimer() {

@@ -36,6 +36,11 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_adb-tls-connect._tcp</string>
+		<string>_adb-tls-pairing._tcp</string>
+	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>iTell iOS uses Bluetooth Low Energy to mirror calls, texts and notifications from your paired Android phone.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
