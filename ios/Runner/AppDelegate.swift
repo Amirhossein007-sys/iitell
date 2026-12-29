@@ -1453,7 +1453,8 @@ final class ItellIosManager: NSObject, CXProviderDelegate, CBCentralManagerDeleg
 
   private func configureCallAudioSession() {
     let session = AVAudioSession.sharedInstance()
-    try? session.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP])
+    // `.allowBluetooth` is the option name available in the iOS SDK used by CI.
+    try? session.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetooth])
     try? session.setPreferredSampleRate(ItellAudioRelay.sampleRate)
     try? session.setPreferredIOBufferDuration(0.02)
   }

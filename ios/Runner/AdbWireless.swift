@@ -412,7 +412,7 @@ final class ItellTls13Client {
                 return false
             }
             // rsa_pss_rsae_sha256 (0x0804) is the only RSA scheme allowed in TLS 1.3.
-            let sig = sigRef.takeRetainedValue() as Data
+            let sig = sigRef as Data
             var cvBody = Data([0x08, 0x04])
             cvBody.append(UInt8((sig.count >> 8) & 0xFF))
             cvBody.append(UInt8(sig.count & 0xFF))
@@ -556,7 +556,7 @@ final class ItellTls13Client {
     }
 }
 
-// MARK: - Self-signed client certificate (P-256)
+// MARK: - Self-signed client certificate (RSA-2048, same key as the ADB key)
 
 private func derLength(_ n: Int) -> Data {
     if n < 0x80 { return Data([UInt8(n)]) }
@@ -643,7 +643,7 @@ final class ItellAdbIdentity {
                                                  tbs as CFData, &err) else {
             return nil
         }
-        let sig = sigRef.takeRetainedValue() as Data
+        let sig = sigRef as Data
         var sigBits = Data([0x00])
         sigBits.append(contentsOf: sig)
         return derSeq([tbs, sigAlg, derTLV(0x03, sigBits)])
@@ -698,7 +698,7 @@ enum ItellAdbKey {
         guard let priv = SecKeyCreateRandomKey(attrs as CFDictionary, nil) else { return nil }
         var err: Unmanaged<CFError>?
         guard let derUnm = SecKeyCopyExternalRepresentation(priv, &err) else { return nil }
-        let der = derUnm.takeRetainedValue() as Data
+        let der = derUnm as Data
         guard let pub = publicString(fromPrivateDER: der) else { return nil }
         ItellAdbKeychain.save(account: "adb_rsa_priv", value: der.base64EncodedString())
         return (der, pub)
@@ -714,7 +714,7 @@ enum ItellAdbKey {
               let pub = SecKeyCopyPublicKey(priv) else { return nil }
         var err: Unmanaged<CFError>?
         guard let pubDerUnm = SecKeyCopyExternalRepresentation(pub, &err) else { return nil }
-        return pubDerUnm.takeRetainedValue() as Data
+        return pubDerUnm as Data
     }
 
     static func publicString(fromPrivateDER der: Data) -> String? {
@@ -955,7 +955,7 @@ final class ItellAdbClient {
         guard let sig = SecKeyCreateSignature(key, .rsaSignatureMessagePKCS1v15SHA1, token as CFData, &err) else {
             return Data()
         }
-        return sig.takeRetainedValue() as Data
+        return sig as Data
     }
 
     /// Reads adbd's CNXN after the TLS handshake. On a TLS transport adbd marks the
@@ -1071,7 +1071,7 @@ enum ItellAdbPair {
         guard ekm.count == 64 else { return (false, "exported key material failed") }
 
         var pswd = Data(trimmed.utf8)
-        pswd.append(ekm)
+        pswd.append(contentsOf: ekm)
         let pwHash = Data(SHA512.hash(data: pswd))
         let rand = itellRandomBytes(64)
 
