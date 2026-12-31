@@ -1409,7 +1409,7 @@ class _AdbSheetState extends State<_AdbSheet> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  if (msg != null && msg.isNotEmpty)
+                  if (msg.isNotEmpty)
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(

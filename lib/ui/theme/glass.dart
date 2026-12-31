@@ -8,11 +8,11 @@ class GlassPalette {
 
   final bool dark;
 
-  static const GlassPalette light = GlassPalette._(false);
-  static const GlassPalette dark = GlassPalette._(true);
+  static const GlassPalette lightMode = GlassPalette._(false);
+  static const GlassPalette darkMode = GlassPalette._(true);
 
   static GlassPalette of(BuildContext context) =>
-      Theme.of(context).brightness == Brightness.dark ? dark : light;
+      Theme.of(context).brightness == Brightness.dark ? darkMode : lightMode;
 
   // ---- backdrop (aurora) ----
   Color get bgTop => dark ? const Color(0xFF07102A) : const Color(0xFFEAF3FF);
@@ -61,7 +61,7 @@ class GlassPalette {
 
 /// App-wide light / dark theme tuned for the glass look.
 ThemeData buildGlassTheme(Brightness brightness) {
-  final p = brightness == Brightness.dark ? GlassPalette.dark : GlassPalette.light;
+  final p = brightness == Brightness.dark ? GlassPalette.darkMode : GlassPalette.lightMode;
   final scheme = ColorScheme.fromSeed(
     seedColor: const Color(0xFF2563EB),
     brightness: brightness,
