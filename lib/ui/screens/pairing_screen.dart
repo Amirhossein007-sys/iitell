@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../services/itell_controller.dart';
+import '../theme/glass.dart';
 
 class PairingScreen extends StatefulWidget {
   final ItellController controller;
@@ -37,122 +38,258 @@ class _PairingScreenState extends State<PairingScreen> {
     });
   }
 
+  Widget _step(BuildContext context, String number, String body) {
+    final p = GlassPalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 26,
+            height: 26,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [p.accent2, p.accent],
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: p.accent.withValues(alpha: 0.3),
+                  blurRadius: 10,
+                  spreadRadius: -3,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Text(
+              number,
+              style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w800),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              body,
+              style: TextStyle(fontSize: 12.5, height: 1.65, color: p.muted),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final p = GlassPalette.of(context);
     return Scaffold(
+      backgroundColor: Colors.transparent,
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(22),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [cs.primary, cs.tertiary],
-                    begin: Alignment.topRight,
-                    end: Alignment.bottomLeft,
-                  ),
-                  borderRadius: BorderRadius.circular(26),
+              const SizedBox(height: 4),
+              // Hero glass panel with glossy blue gradient
+              GlassPanel(
+                radius: 32,
+                blur: 24,
+                padding: const EdgeInsets.fromLTRB(22, 26, 22, 24),
+                gradient: LinearGradient(
+                  begin: Alignment.topRight,
+                  end: Alignment.bottomLeft,
+                  colors: p.primaryGradient,
                 ),
                 child: Column(
                   children: [
-                    const Icon(Icons.link_rounded, color: Colors.white, size: 46),
-                    const SizedBox(height: 10),
-                    Text(
-                      'iTell iOS',
-                      style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                          ),
+                    GlassIconBadge(
+                      icon: Icons.link_rounded,
+                      size: 76,
+                      radius: 26,
+                      gradient: [
+                        Colors.white.withValues(alpha: 0.38),
+                        Colors.white.withValues(alpha: 0.14),
+                      ],
+                      iconColor: Colors.white,
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 14),
                     const Text(
+                      'iTell iOS',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 26,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.3,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
                       'گوشی اندرویدی که سیم‌کارت در آن است را با بلوتوث به این آیفون وصل کنید؛ '
                       'تماس‌ها و پیامک‌هایش همین‌جا می‌آیند.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.white),
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.94),
+                        fontSize: 13,
+                        height: 1.7,
+                      ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 22),
-              FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                ),
+              const SizedBox(height: 20),
+              GlassButton(
+                label: _showScanner ? 'بستن دوربین' : 'اسکن QR کد روی اندروید',
+                icon: _showScanner ? Icons.close_rounded : Icons.qr_code_scanner_rounded,
+                height: 54,
                 onPressed: _busy ? null : () => setState(() => _showScanner = !_showScanner),
-                icon: const Icon(Icons.qr_code_scanner_rounded),
-                label: Text(_showScanner ? 'بستن دوربین' : 'اسکن QR کد روی اندروید'),
               ),
               if (_showScanner) ...[
                 const SizedBox(height: 14),
-                SizedBox(
-                  height: 300,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(18),
-                    child: MobileScanner(
-                      onDetect: (capture) {
-                        for (final barcode in capture.barcodes) {
-                          final raw = barcode.rawValue;
-                          if (raw == null || raw.isEmpty || _busy) continue;
-                          _pairFromText(raw);
-                          break;
-                        }
-                      },
+                GlassPanel(
+                  radius: 28,
+                  blur: 20,
+                  padding: const EdgeInsets.all(8),
+                  child: SizedBox(
+                    height: 300,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(20),
+                      child: MobileScanner(
+                        onDetect: (capture) {
+                          for (final barcode in capture.barcodes) {
+                            final raw = barcode.rawValue;
+                            if (raw == null || raw.isEmpty || _busy) continue;
+                            _pairFromText(raw);
+                            break;
+                          }
+                        },
+                      ),
                     ),
                   ),
                 ),
               ],
-              const SizedBox(height: 18),
-              Row(children: [Expanded(child: Divider(color: cs.outlineVariant)), Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                child: Text('یا', style: TextStyle(color: cs.onSurfaceVariant)),
-              ), Expanded(child: Divider(color: cs.outlineVariant))]),
-              const SizedBox(height: 18),
-              TextField(
-                controller: _codeCtrl,
-                maxLines: 2,
-                textDirection: TextDirection.ltr,
-                decoration: const InputDecoration(
-                  labelText: 'کد جفت‌سازی را وارد یا بچسبانید',
-                  border: OutlineInputBorder(),
-                ),
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  Expanded(child: Divider(color: p.glassBorder, height: 1)),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Text('یا', style: TextStyle(color: p.muted, fontSize: 12.5)),
+                  ),
+                  Expanded(child: Divider(color: p.glassBorder, height: 1)),
+                ],
               ),
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: _busy ? null : () => _pairFromText(_codeCtrl.text),
-                icon: const Icon(Icons.key_rounded),
-                label: const Text('اتصال با کد'),
+              const SizedBox(height: 18),
+              GlassPanel(
+                radius: 26,
+                blur: 18,
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      controller: _codeCtrl,
+                      maxLines: 2,
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(color: p.text, fontSize: 13),
+                      decoration: glassInput(
+                        context: context,
+                        label: 'کد جفت‌سازی را وارد یا بچسبانید',
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    GlassButton(
+                      label: 'اتصال با کد',
+                      icon: Icons.key_rounded,
+                      primary: false,
+                      height: 48,
+                      onPressed: _busy ? null : () => _pairFromText(_codeCtrl.text),
+                    ),
+                    if (_busy) ...[
+                      const SizedBox(height: 12),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: LinearProgressIndicator(
+                          minHeight: 4,
+                          backgroundColor: p.field,
+                          color: p.accent,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ),
               if (_error != null) ...[
                 const SizedBox(height: 12),
-                Card(
-                  color: cs.errorContainer,
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Text(_error!, style: TextStyle(color: cs.error)),
+                GlassPanel(
+                  radius: 22,
+                  blur: 16,
+                  tint: p.red,
+                  tintStrength: 0.20,
+                  padding: const EdgeInsets.all(14),
+                  child: Row(
+                    children: [
+                      Icon(Icons.error_outline_rounded, color: p.red, size: 20),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          _error!,
+                          style: TextStyle(color: p.text, fontSize: 12.5, height: 1.6),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
-              const SizedBox(height: 18),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: const [
-                      Text('مراحل روی گوشی اندروید:', style: TextStyle(fontWeight: FontWeight.bold)),
-                      SizedBox(height: 8),
-                      Text('۱. برنامه iTell Gateway را روی گوشی سیم‌کارت‌دار باز کنید، دسترسی‌ها را تأیید و «شروع سرویس» را بزنید'),
-                      Text('۲. QR نمایش‌داده‌شده در همان صفحه را اسکن کنید (یا متن زیر آن را کپی کنید)'),
-                      Text('۳. بلوتوث هر دو گوشی روشن باشد (برای صدای HD، وای‌فای/هات‌اسپات مشترک لازم است)'),
-                      Text('۴. برای صدای مکالمه، گوشی اندروید باید روت باشد یا رام اجازه ضبط VOICE_DOWNLINK بدهد'),
-                    ],
-                  ),
+              const SizedBox(height: 16),
+              GlassPanel(
+                radius: 28,
+                blur: 18,
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const GlassIconBadge(
+                          icon: Icons.smartphone_rounded,
+                          size: 38,
+                          radius: 13,
+                          gradient: [Color(0xFFA5B4FC), Color(0xFF6366F1), Color(0xFF4338CA)],
+                        ),
+                        const SizedBox(width: 10),
+                        Text(
+                          'مراحل روی گوشی اندروید:',
+                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: p.text),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    _step(
+                      context,
+                      '۱',
+                      'برنامه iTell Gateway را روی گوشی سیم‌کارت‌دار باز کنید، دسترسی‌ها را تأیید و «شروع سرویس» را بزنید',
+                    ),
+                    _step(
+                      context,
+                      '۲',
+                      'QR نمایش‌داده‌شده در همان صفحه را اسکن کنید (یا متن زیر آن را کپی کنید)',
+                    ),
+                    _step(
+                      context,
+                      '۳',
+                      'بلوتوث هر دو گوشی روشن باشد (برای صدای HD، وای‌فای/هات‌اسپات مشترک لازم است)',
+                    ),
+                    _step(
+                      context,
+                      '۴',
+                      'برای صدای مکالمه، گوشی اندروید باید روت باشد یا رام اجازه ضبط VOICE_DOWNLINK بدهد',
+                    ),
+                  ],
                 ),
               ),
             ],

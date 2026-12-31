@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../services/itell_controller.dart';
+import '../theme/glass.dart';
 import 'chat_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -70,246 +71,449 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final c = widget.controller;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('iTell • پل تماس و پیامک'),
-        actions: [
-          IconButton(
-            tooltip: 'تلاش مجدد اتصال',
-            icon: Icon(
-              Icons.bluetooth_connected_rounded,
-              color: c.bleConnected ? Colors.green : null,
-            ),
-            onPressed: c.rescan,
-          ),
-          PopupMenuButton<String>(
-            onSelected: (v) async {
-              if (v == 'unpair') await c.unpair();
-              if (v == 'sync') await c.requestSync();
-            },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'sync', child: Text('همگام‌سازی مجدد')),
-              PopupMenuItem(value: 'unpair', child: Text('قطع جفت‌سازی')),
-            ],
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          _connectionStrip(context, c),
-          if (c.bleConnected && !c.gatewayShellReady)
-            Container(
-              width: double.infinity,
-              color: Theme.of(context).colorScheme.tertiaryContainer,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              child: Text(
-                c.adbConnected
-                    ? 'حالت Wireless Debugging فعال است؛ در تماس بعدی صدای مکالمه از مسیر ADB منتقل می‌شود.'
-                    : 'گوشی اندروید روت نیست: تماس و پیامک منتقل می‌شود. برای صدای مکالمه بدون روت، «اشکال‌زدایی بی‌سیم» را در تب «اتصالات» راه‌اندازی کنید.',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Theme.of(context).colorScheme.onTertiaryContainer,
-                ),
+      backgroundColor: Colors.transparent,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            _topBar(context, c),
+            if (c.bleConnected && !c.gatewayShellReady) _noticePanel(context, c),
+            if (c.lastError != null) _errorBanner(context, c),
+            if (c.ringingNumber != null) _activeCallCard(context, c),
+            Expanded(
+              child: IndexedStack(
+                index: _tab,
+                children: [
+                  _callsTab(context, c),
+                  _dialerTab(context, c),
+                  _contactsTab(context, c),
+                  _messagesTab(context, c),
+                  _statusTab(context, c),
+                ],
               ),
             ),
-          if (c.lastError != null) _errorBanner(context, c),
-          if (c.ringingNumber != null) _activeCallCard(context, c),
-          Expanded(
-            child: IndexedStack(
-              index: _tab,
-              children: [
-                _callsTab(context, c),
-                _dialerTab(context, c),
-                _contactsTab(context, c),
-                _messagesTab(context, c),
-                _statusTab(context, c),
-              ],
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (i) => setState(() => _tab = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.call_outlined), label: 'تماس‌ها'),
-          NavigationDestination(icon: Icon(Icons.dialpad_rounded), label: 'شماره‌گیر'),
-          NavigationDestination(icon: Icon(Icons.contacts_outlined), label: 'مخاطبین'),
-          NavigationDestination(icon: Icon(Icons.chat_bubble_outline_rounded), label: 'پیام‌ها'),
-          NavigationDestination(icon: Icon(Icons.settings_outlined), label: 'اتصالات'),
-        ],
-      ),
+      bottomNavigationBar: _bottomNav(context, c),
     );
   }
 
-  Widget _connectionStrip(BuildContext context, ItellController c) {
-    final cs = Theme.of(context).colorScheme;
-    final label = c.bleConnected
+  // ---- header ----
+
+  Widget _topBar(BuildContext context, ItellController c) {
+    final p = GlassPalette.of(context);
+    final connected = c.bleConnected;
+    final label = connected
         ? 'متصل${c.device != null ? ' • ${c.device!.name}' : ''}'
         : (c.bleDetail.isNotEmpty
             ? c.bleDetail
             : (c.bleScanning ? 'در حال جستجوی گوشی اندروید…' : 'قطع'));
-    final color = c.bleConnected ? Colors.green : cs.onSurfaceVariant;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      color: cs.surfaceContainerHighest,
+    final dot = connected ? p.green : (c.bleScanning ? p.blue : p.muted);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 8, 8),
       child: Row(
         children: [
-          Icon(Icons.bluetooth_rounded, size: 18, color: color),
-          const SizedBox(width: 8),
+          const GlassIconBadge(icon: Icons.phone_iphone_rounded, size: 46, radius: 16),
+          const SizedBox(width: 12),
           Expanded(
-            child: Text(
-              label,
-              style: TextStyle(color: color, fontSize: 13, fontWeight: FontWeight.bold),
-              overflow: TextOverflow.ellipsis,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'iTell',
+                  style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    color: p.text,
+                    letterSpacing: 0.2,
+                  ),
+                ),
+                Text(
+                  'پل تماس و پیامک',
+                  style: TextStyle(fontSize: 12, color: p.muted),
+                ),
+              ],
             ),
           ),
-          if (c.gatewayBattery >= 0) ...[
-            const SizedBox(width: 8),
-            Icon(
-              c.gatewayBattery > 60
-                  ? Icons.battery_full_rounded
-                  : c.gatewayBattery > 25
-                      ? Icons.battery_4_bar_rounded
-                      : Icons.battery_2_bar_rounded,
-              size: 18,
-              color: color,
-            ),
-            Text(_fa('${c.gatewayBattery}٪'), style: TextStyle(color: color, fontSize: 12)),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _errorBanner(BuildContext context, ItellController c) {
-    final cs = Theme.of(context).colorScheme;
-    return Container(
-      width: double.infinity,
-      color: cs.errorContainer,
-      padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
-      child: Row(
-        children: [
-          Icon(Icons.error_outline_rounded, size: 18, color: cs.error),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              c.lastError ?? '',
-              style: TextStyle(color: cs.error, fontSize: 12.5),
-            ),
-          ),
-          IconButton(
-            tooltip: 'بستن',
-            visualDensity: VisualDensity.compact,
-            icon: Icon(Icons.close_rounded, size: 18, color: cs.error),
-            onPressed: c.clearError,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _activeCallCard(BuildContext context, ItellController c) {
-    final cs = Theme.of(context).colorScheme;
-    final title = (c.ringingName?.isNotEmpty == true ? c.ringingName! : c.ringingNumber ?? '');
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: c.callIsActive
-              ? [const Color(0xFF0F766E), const Color(0xFF1D4ED8)]
-              : [cs.primaryContainer, cs.secondaryContainer],
-        ),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              CircleAvatar(
-                backgroundColor: c.callIsActive ? Colors.white.withValues(alpha: 0.2) : Colors.green,
-                foregroundColor: Colors.white,
-                child: Icon(c.callIsActive ? Icons.phone_in_talk_rounded : Icons.ring_volume_rounded),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+          Flexible(
+            child: Tooltip(
+              message: 'تلاش مجدد اتصال',
+              child: GlassPanel(
+                radius: 100,
+                blur: 14,
+                shadow: false,
+                gloss: false,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                onTap: c.rescan,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      c.callIsActive
-                          ? 'مکالمه فعال روی آیفون • ${_callDurationText(c.callStartedAtMs)}'
-                          : 'تماس ورودی از خط اندروید',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: c.callIsActive ? Colors.white70 : cs.primary,
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: dot,
+                        boxShadow: [
+                          BoxShadow(color: dot.withValues(alpha: 0.65), blurRadius: 8, spreadRadius: 1),
+                        ],
                       ),
                     ),
-                    Text(
-                      title,
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: c.callIsActive ? Colors.white : null,
+                    const SizedBox(width: 7),
+                    Flexible(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: p.text),
                       ),
                     ),
-                    if (c.audioRelayMessage != null && c.callIsActive)
-                      Text(
-                        c.audioRelayMessage!,
-                        style: const TextStyle(fontSize: 11, color: Colors.white70),
+                    if (c.gatewayBattery >= 0) ...[
+                      const SizedBox(width: 8),
+                      Icon(
+                        c.gatewayBattery > 60
+                            ? Icons.battery_full_rounded
+                            : c.gatewayBattery > 25
+                                ? Icons.battery_4_bar_rounded
+                                : Icons.battery_2_bar_rounded,
+                        size: 16,
+                        color: p.accent,
                       ),
+                      Text(_fa('${c.gatewayBattery}٪'), style: TextStyle(color: p.muted, fontSize: 11)),
+                    ],
+                    const SizedBox(width: 6),
+                    Icon(Icons.refresh_rounded, size: 14, color: p.muted),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'گزینه‌ها',
+            icon: Icon(Icons.more_horiz_rounded, color: p.text),
+            onSelected: (v) async {
+              if (v == 'unpair') await c.unpair();
+              if (v == 'sync') await c.requestSync();
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'sync',
+                child: Row(
+                  children: [
+                    Icon(Icons.sync_rounded, size: 18, color: p.accent),
+                    const SizedBox(width: 8),
+                    Text('همگام‌سازی مجدد', style: TextStyle(color: p.text)),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'unpair',
+                child: Row(
+                  children: [
+                    Icon(Icons.link_off_rounded, size: 18, color: p.red),
+                    const SizedBox(width: 8),
+                    Text('قطع جفت‌سازی', style: TextStyle(color: p.red)),
                   ],
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              if (!c.callIsActive) ...[
-                Expanded(
-                  child: FilledButton.icon(
-                    style: FilledButton.styleFrom(backgroundColor: Colors.green.shade600),
-                    onPressed: c.answerOnIphone,
-                    icon: const Icon(Icons.phone_iphone_rounded, size: 18),
-                    label: const Text('پاسخ روی آیفون'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-              ],
-              Expanded(
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(backgroundColor: Colors.red.shade600),
-                  onPressed: c.hangup,
-                  icon: const Icon(Icons.call_end_rounded, size: 18),
-                  label: Text(c.callIsActive ? 'پایان تماس' : 'رد تماس'),
-                ),
-              ),
-            ],
-          ),
         ],
       ),
     );
   }
 
-  Widget _callsTab(BuildContext context, ItellController c) {
-    if (c.callLog.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+  // ---- banners ----
+
+  Widget _noticePanel(BuildContext context, ItellController c) {
+    final p = GlassPalette.of(context);
+    final tint = c.adbConnected ? p.blue : p.amber;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+      child: GlassPanel(
+        radius: 20,
+        blur: 16,
+        tint: tint,
+        tintStrength: 0.18,
+        padding: const EdgeInsets.all(12),
+        child: Row(
           children: [
-            Icon(Icons.call_outlined, size: 52, color: Theme.of(context).colorScheme.outline),
-            const SizedBox(height: 10),
-            const Text('هنوز تماسی از گوشی اندروید نیامده است.'),
+            Icon(c.adbConnected ? Icons.usb_rounded : Icons.info_outline_rounded, size: 18, color: tint),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                c.adbConnected
+                    ? 'حالت Wireless Debugging فعال است؛ در تماس بعدی صدای مکالمه از مسیر ADB منتقل می‌شود.'
+                    : 'گوشی اندروید روت نیست: تماس و پیامک منتقل می‌شود. برای صدای مکالمه بدون روت، «اشکال‌زدایی بی‌سیم» را در تب «اتصالات» راه‌اندازی کنید.',
+                style: TextStyle(fontSize: 12, height: 1.55, color: p.text),
+              ),
+            ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _errorBanner(BuildContext context, ItellController c) {
+    final p = GlassPalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+      child: GlassPanel(
+        radius: 20,
+        blur: 16,
+        tint: p.red,
+        tintStrength: 0.20,
+        padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+        child: Row(
+          children: [
+            Icon(Icons.error_outline_rounded, size: 18, color: p.red),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                c.lastError ?? '',
+                style: TextStyle(color: p.text, fontSize: 12.5, height: 1.5),
+              ),
+            ),
+            IconButton(
+              tooltip: 'بستن',
+              visualDensity: VisualDensity.compact,
+              icon: Icon(Icons.close_rounded, size: 18, color: p.red),
+              onPressed: c.clearError,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _activeCallCard(BuildContext context, ItellController c) {
+    final p = GlassPalette.of(context);
+    final title = (c.ringingName?.isNotEmpty == true ? c.ringingName! : c.ringingNumber ?? '');
+    final active = c.callIsActive;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: GlassPanel(
+        radius: 26,
+        blur: 20,
+        tint: active ? null : p.green,
+        tintStrength: 0.20,
+        gradient: active
+            ? LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: p.primaryGradient,
+              )
+            : null,
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                GlassIconBadge(
+                  icon: active ? Icons.phone_in_talk_rounded : Icons.ring_volume_rounded,
+                  size: 44,
+                  radius: 15,
+                  gradient: active
+                      ? [Colors.white.withValues(alpha: 0.36), Colors.white.withValues(alpha: 0.14)]
+                      : p.successGradient,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        active
+                            ? 'مکالمه فعال روی آیفون • ${_callDurationText(c.callStartedAtMs)}'
+                            : 'تماس ورودی از خط اندروید',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: active ? Colors.white70 : p.green,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        title,
+                        textDirection: TextDirection.rtl,
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: active ? Colors.white : p.text,
+                        ),
+                      ),
+                      if (c.audioRelayMessage != null && active)
+                        Text(
+                          c.audioRelayMessage!,
+                          style: const TextStyle(fontSize: 11, color: Colors.white70),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                if (!active) ...[
+                  Expanded(
+                    child: GlassButton(
+                      label: 'پاسخ روی آیفون',
+                      icon: Icons.phone_iphone_rounded,
+                      gradient: p.successGradient,
+                      height: 46,
+                      fontSize: 13.5,
+                      onPressed: c.answerOnIphone,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                Expanded(
+                  child: GlassButton(
+                    label: active ? 'پایان تماس' : 'رد تماس',
+                    icon: Icons.call_end_rounded,
+                    gradient: p.dangerGradient,
+                    height: 46,
+                    fontSize: 13.5,
+                    onPressed: c.hangup,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ---- bottom navigation ----
+
+  Widget _bottomNav(BuildContext context, ItellController c) {
+    final p = GlassPalette.of(context);
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+      child: GlassPanel(
+        radius: 30,
+        blur: 24,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        child: NavigationBar(
+          selectedIndex: _tab,
+          onDestinationSelected: (i) => setState(() => _tab = i),
+          height: 64,
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          surfaceTintColor: Colors.transparent,
+          indicatorColor: p.accent.withValues(alpha: p.dark ? 0.24 : 0.14),
+          labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+          destinations: const [
+            NavigationDestination(
+              icon: Icon(Icons.call_outlined),
+              selectedIcon: Icon(Icons.call_rounded),
+              label: 'تماس‌ها',
+            ),
+            NavigationDestination(icon: Icon(Icons.dialpad_rounded), label: 'شماره‌گیر'),
+            NavigationDestination(
+              icon: Icon(Icons.contacts_outlined),
+              selectedIcon: Icon(Icons.contacts_rounded),
+              label: 'مخاطبین',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.chat_bubble_outline_rounded),
+              selectedIcon: Icon(Icons.chat_bubble_rounded),
+              label: 'پیام‌ها',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.settings_outlined),
+              selectedIcon: Icon(Icons.settings_rounded),
+              label: 'اتصالات',
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ---- shared pieces ----
+
+  Widget _emptyState(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    String? subtitle,
+    List<Color>? gradient,
+  }) {
+    final p = GlassPalette.of(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 330),
+          child: GlassPanel(
+            radius: 28,
+            blur: 18,
+            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 26),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                GlassIconBadge(icon: icon, size: 58, radius: 20, gradient: gradient ?? p.violetGradient),
+                const SizedBox(height: 14),
+                Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: p.text),
+                ),
+                if (subtitle != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    subtitle,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, height: 1.6, color: p.muted),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _searchField(
+    BuildContext context, {
+    required String hint,
+    required ValueChanged<String> onChanged,
+  }) {
+    final p = GlassPalette.of(context);
+    return TextField(
+      style: TextStyle(color: p.text, fontSize: 13.5),
+      decoration: glassInput(
+        context: context,
+        hint: hint,
+        prefixIcon: Icon(Icons.search_rounded, size: 20, color: p.muted),
+      ),
+      onChanged: onChanged,
+    );
+  }
+
+  // ---- tabs ----
+
+  Widget _callsTab(BuildContext context, ItellController c) {
+    final p = GlassPalette.of(context);
+    if (c.callLog.isEmpty) {
+      return _emptyState(
+        context,
+        icon: Icons.call_outlined,
+        title: 'هنوز تماسی از گوشی اندروید نیامده است.',
+        subtitle: 'تماس‌های خط اندروید همین‌جا نمایش داده می‌شوند و می‌توانید مستقیم از آیفون پاسخ دهید.',
       );
     }
-    return ListView.separated(
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 20),
       itemCount: c.callLog.length,
-      separatorBuilder: (_, _) => const Divider(height: 1),
       itemBuilder: (ctx, i) {
         final e = c.callLog[i];
         final icon = e.kind == 'outgoing'
@@ -317,32 +521,57 @@ class _HomeScreenState extends State<HomeScreen> {
             : e.kind == 'missed'
                 ? Icons.call_missed_rounded
                 : Icons.call_received_rounded;
-        final color = e.kind == 'missed' ? Colors.red : Colors.green;
-        return ListTile(
-          leading: CircleAvatar(
-            backgroundColor: color.withValues(alpha: 0.14),
-            child: Icon(icon, color: color, size: 20),
+        final grad = e.kind == 'missed' ? p.dangerGradient : p.successGradient;
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: GlassPanel(
+            radius: 22,
+            blur: 16,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            onTap: () => c.dial(e.number),
+            child: Row(
+              children: [
+                GlassIconBadge(icon: icon, size: 42, radius: 14, gradient: grad),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        e.name.isNotEmpty ? e.name : e.number,
+                        textDirection: TextDirection.rtl,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: p.text),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        e.number,
+                        textDirection: TextDirection.ltr,
+                        style: TextStyle(fontSize: 12, color: p.muted),
+                      ),
+                    ],
+                  ),
+                ),
+                Text(_time(e.timestamp), style: TextStyle(fontSize: 11, color: p.muted)),
+                const SizedBox(width: 8),
+                GlassIconButton(
+                  icon: Icons.call_rounded,
+                  size: 40,
+                  gradient: p.successGradient,
+                  tooltip: 'تماس',
+                  onTap: () => c.dial(e.number),
+                ),
+              ],
+            ),
           ),
-          title: Text(e.name.isNotEmpty ? e.name : e.number, textDirection: TextDirection.rtl),
-          subtitle: Text(e.number, textDirection: TextDirection.ltr, style: const TextStyle(fontSize: 12)),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(_time(e.timestamp), style: Theme.of(ctx).textTheme.labelSmall),
-              IconButton(
-                icon: const Icon(Icons.call_rounded, color: Colors.green),
-                onPressed: () => c.dial(e.number),
-              ),
-            ],
-          ),
-          onTap: () => c.dial(e.number),
         );
       },
     );
   }
 
   Widget _dialerTab(BuildContext context, ItellController c) {
-    final cs = Theme.of(context).colorScheme;
+    final p = GlassPalette.of(context);
     final cleanBuf = ItellController.normalizePhone(_dialCtrl.text);
     final suggestions = cleanBuf.isEmpty
         ? <ItellContact>[]
@@ -354,61 +583,122 @@ class _HomeScreenState extends State<HomeScreen> {
             .toList();
 
     return Padding(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
       child: Column(
         children: [
-          Directionality(
-            textDirection: TextDirection.ltr,
-            child: TextField(
-              controller: _dialCtrl,
-              keyboardType: TextInputType.phone,
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 26, letterSpacing: 3, fontWeight: FontWeight.bold),
-              decoration: InputDecoration(
-                hintText: 'شماره',
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
-              ),
-              onChanged: (_) => setState(() {}),
+          GlassPanel(
+            radius: 24,
+            blur: 18,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: Column(
+              children: [
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: TextField(
+                    controller: _dialCtrl,
+                    keyboardType: TextInputType.phone,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 26,
+                      letterSpacing: 3,
+                      fontWeight: FontWeight.w800,
+                      color: p.text,
+                    ),
+                    decoration: InputDecoration(
+                      hintText: 'شماره را وارد کنید',
+                      hintStyle: TextStyle(color: p.muted, fontSize: 15, letterSpacing: 0),
+                      border: InputBorder.none,
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                    ),
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ),
+                if (suggestions.isNotEmpty) ...[
+                  Divider(height: 1, color: p.glassBorder),
+                  ...suggestions.map(
+                    (s) => Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () => setState(() => _dialCtrl.text = s.number),
+                        child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                        child: Row(
+                          children: [
+                            GlassIconBadge(
+                              icon: Icons.person_rounded,
+                              size: 32,
+                              radius: 11,
+                              gradient: p.violetGradient,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    s.displayTitle,
+                                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: p.text),
+                                  ),
+                                  Text(
+                                    s.number,
+                                    textDirection: TextDirection.ltr,
+                                    style: TextStyle(fontSize: 11.5, color: p.muted),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
-          if (suggestions.isNotEmpty)
-            ...suggestions.map(
-              (s) => ListTile(
-                dense: true,
-                title: Text(s.displayTitle),
-                subtitle: Text(s.number, textDirection: TextDirection.ltr),
-                onTap: () => setState(() => _dialCtrl.text = s.number),
-              ),
-            ),
           const SizedBox(height: 12),
           Expanded(
             child: GridView.count(
               crossAxisCount: 3,
-              childAspectRatio: 1.65,
-              mainAxisSpacing: 8,
-              crossAxisSpacing: 8,
+              childAspectRatio: 1.55,
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
               shrinkWrap: true,
               children: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#']
-                  .map((k) => FilledButton.tonal(
-                        onPressed: () {
-                          setState(() => _dialCtrl.text += k);
-                          // DTMF tones only make sense while a call is actually up.
-                          if (c.callIsActive) c.sendDtmf(k);
-                        },
-                        child: Text(k, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-                      ))
+                  .map(
+                    (k) => GlassPanel(
+                      radius: 22,
+                      blur: 16,
+                      padding: EdgeInsets.zero,
+                      onTap: () {
+                        setState(() => _dialCtrl.text += k);
+                        // DTMF tones only make sense while a call is actually up.
+                        if (c.callIsActive) c.sendDtmf(k);
+                      },
+                      child: Center(
+                        child: Text(
+                          k,
+                          style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: p.text),
+                        ),
+                      ),
+                    ),
+                  )
                   .toList(),
             ),
           ),
+          const SizedBox(height: 10),
           Row(
             children: [
               Expanded(
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: Colors.green.shade600,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                  ),
+                child: GlassButton(
+                  label: 'تماس از خط اندروید (مکالمه روی آیفون)',
+                  icon: Icons.call_rounded,
+                  gradient: p.successGradient,
+                  height: 54,
+                  fontSize: 13.5,
                   onPressed: _dialCtrl.text.isEmpty
                       ? null
                       : () async {
@@ -422,34 +712,38 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                           );
                         },
-                  icon: const Icon(Icons.call_rounded),
-                  label: const Text('تماس از خط اندروید (مکالمه روی آیفون)'),
                 ),
               ),
-              IconButton(
-                onPressed: () {
+              const SizedBox(width: 10),
+              GlassIconButton(
+                icon: Icons.backspace_outlined,
+                size: 54,
+                iconColor: p.text,
+                tooltip: 'حذف رقم',
+                onTap: () {
                   if (_dialCtrl.text.isNotEmpty) {
                     setState(() {
                       _dialCtrl.text = _dialCtrl.text.substring(0, _dialCtrl.text.length - 1);
                     });
                   }
                 },
-                icon: const Icon(Icons.backspace_outlined),
               ),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           Text(
             'تماس از خط اندروید گرفته می‌شود؛ صدا با کیفیت HD از هات‌اسپات/وای‌فای (و در صورت نبودن، از بلوتوث) به آیفون منتقل می‌شود.',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+            style: TextStyle(fontSize: 11, height: 1.55, color: p.muted),
           ),
+          const SizedBox(height: 8),
         ],
       ),
     );
   }
 
   Widget _contactsTab(BuildContext context, ItellController c) {
+    final p = GlassPalette.of(context);
     final q = _contactQuery.toLowerCase();
     final filtered = q.isEmpty
         ? c.contacts
@@ -462,65 +756,121 @@ class _HomeScreenState extends State<HomeScreen> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
           child: Row(
             children: [
               Expanded(
-                child: TextField(
-                  decoration: InputDecoration(
-                    hintText: 'جستجو در مخاطبین (${_fa("${c.contacts.length}")})...',
-                    prefixIcon: const Icon(Icons.search_rounded),
-                    isDense: true,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-                  ),
+                child: _searchField(
+                  context,
+                  hint: 'جستجو در مخاطبین (${_fa("${c.contacts.length}")})...',
                   onChanged: (v) => setState(() => _contactQuery = v.trim()),
                 ),
               ),
               const SizedBox(width: 8),
-              IconButton.filledTonal(
-                onPressed: () => c.requestSync(),
-                icon: const Icon(Icons.sync_rounded),
+              GlassIconButton(
+                icon: Icons.sync_rounded,
+                size: 46,
+                tooltip: 'همگام‌سازی مخاطبین',
+                onTap: () => c.requestSync(),
               ),
             ],
           ),
         ),
         Expanded(
           child: filtered.isEmpty
-              ? Center(
-                  child: Text(c.contacts.isEmpty
-                      ? 'مخاطبی همگام نشده است.'
-                      : 'مخاطبی پیدا نشد.'),
+              ? _emptyState(
+                  context,
+                  icon: Icons.contacts_rounded,
+                  title: c.contacts.isEmpty ? 'مخاطبی همگام نشده است.' : 'مخاطبی پیدا نشد.',
+                  subtitle: c.contacts.isEmpty
+                      ? 'برای دریافت مخاطبین گوشی اندروید، دکمه همگام‌سازی را بزنید.'
+                      : null,
                 )
-              : ListView.separated(
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
                   itemCount: filtered.length,
-                  separatorBuilder: (_, _) => const Divider(height: 1),
                   itemBuilder: (ctx, i) {
                     final ct = filtered[i];
-                    return ListTile(
-                      leading: CircleAvatar(
-                        backgroundColor: Theme.of(ctx).colorScheme.primaryContainer,
-                        child: Text(ct.displayTitle.isNotEmpty ? ct.displayTitle[0] : '?'),
-                      ),
-                      title: Text(ct.displayTitle, textDirection: TextDirection.rtl),
-                      subtitle: Text(ct.number, textDirection: TextDirection.ltr),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            icon: const Icon(Icons.chat_bubble_outline_rounded, size: 20),
-                            onPressed: () {
-                              // Use the controller's thread so sent/received messages show up.
-                              final t = c.threadFor(ct.number, ct.name);
-                              Navigator.of(ctx).push(MaterialPageRoute(
-                                builder: (_) => ChatScreen(controller: c, thread: t),
-                              ));
-                            },
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.call_rounded, color: Colors.green),
-                            onPressed: () => c.dial(ct.number),
-                          ),
-                        ],
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: GlassPanel(
+                        radius: 20,
+                        blur: 14,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 42,
+                              height: 42,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: [p.accent2, p.accent],
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: p.accent.withValues(alpha: 0.3),
+                                    blurRadius: 12,
+                                    spreadRadius: -3,
+                                    offset: const Offset(0, 5),
+                                  ),
+                                ],
+                              ),
+                              child: Text(
+                                ct.displayTitle.isNotEmpty ? ct.displayTitle[0] : '?',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 15,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    ct.displayTitle,
+                                    textDirection: TextDirection.rtl,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: p.text),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    ct.number,
+                                    textDirection: TextDirection.ltr,
+                                    style: TextStyle(fontSize: 12, color: p.muted),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            GlassIconButton(
+                              icon: Icons.chat_bubble_outline_rounded,
+                              size: 40,
+                              tooltip: 'پیام',
+                              onTap: () {
+                                // Use the controller's thread so sent/received messages show up.
+                                final t = c.threadFor(ct.number, ct.name);
+                                Navigator.of(ctx).push(MaterialPageRoute(
+                                  builder: (_) => ChatScreen(controller: c, thread: t),
+                                ));
+                              },
+                            ),
+                            const SizedBox(width: 6),
+                            GlassIconButton(
+                              icon: Icons.call_rounded,
+                              size: 40,
+                              gradient: p.successGradient,
+                              tooltip: 'تماس',
+                              onTap: () => c.dial(ct.number),
+                            ),
+                          ],
+                        ),
                       ),
                     );
                   },
@@ -531,6 +881,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _messagesTab(BuildContext context, ItellController c) {
+    final p = GlassPalette.of(context);
     final filtered = _smsQuery.isEmpty
         ? c.threads
         : c.threads
@@ -542,54 +893,107 @@ class _HomeScreenState extends State<HomeScreen> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-          child: TextField(
-            decoration: InputDecoration(
-              hintText: 'جستجو در پیامک‌ها...',
-              prefixIcon: const Icon(Icons.search_rounded),
-              isDense: true,
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-            ),
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+          child: _searchField(
+            context,
+            hint: 'جستجو در پیامک‌ها...',
             onChanged: (v) => setState(() => _smsQuery = v.trim()),
           ),
         ),
         Expanded(
           child: filtered.isEmpty
-              ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.chat_bubble_outline_rounded,
-                          size: 52, color: Theme.of(context).colorScheme.outline),
-                      const SizedBox(height: 10),
-                      const Text('پیامکی همگام نشده است.'),
-                    ],
-                  ),
+              ? _emptyState(
+                  context,
+                  icon: Icons.chat_bubble_outline_rounded,
+                  title: 'پیامکی همگام نشده است.',
+                  subtitle: 'پیامک‌های خط اندروید اینجا نمایش داده می‌شوند و می‌توانید پاسخ دهید.',
+                  gradient: p.cyanGradient,
                 )
-              : ListView.separated(
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
                   itemCount: filtered.length,
-                  separatorBuilder: (_, _) => const Divider(height: 1),
                   itemBuilder: (ctx, i) {
                     final t = filtered[i];
                     final last = t.messages.isNotEmpty ? t.messages.last : null;
-                    return ListTile(
-                      leading: CircleAvatar(
-                        backgroundColor: Theme.of(ctx).colorScheme.primaryContainer,
-                        child: Text(t.title.isNotEmpty ? t.title[0] : '?'),
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: GlassPanel(
+                        radius: 20,
+                        blur: 14,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        onTap: () {
+                          Navigator.of(ctx).push(MaterialPageRoute(
+                            builder: (_) => ChatScreen(controller: c, thread: t),
+                          ));
+                        },
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 44,
+                              height: 44,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(15),
+                                gradient: LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: p.cyanGradient,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: p.accent2.withValues(alpha: 0.3),
+                                    blurRadius: 12,
+                                    spreadRadius: -3,
+                                    offset: const Offset(0, 5),
+                                  ),
+                                ],
+                              ),
+                              child: Text(
+                                t.title.isNotEmpty ? t.title[0] : '?',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 16,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          t.title,
+                                          textDirection: TextDirection.rtl,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 14.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: p.text,
+                                          ),
+                                        ),
+                                      ),
+                                      Text(_time((last?['ts'] as num?)?.toInt() ?? 0),
+                                          style: TextStyle(fontSize: 11, color: p.muted)),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    (last?['body'] ?? '').toString(),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 12.5, color: p.muted),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                      title: Text(t.title, textDirection: TextDirection.rtl),
-                      subtitle: Text(
-                        (last?['body'] ?? '').toString(),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      trailing: Text(_time((last?['ts'] as num?)?.toInt() ?? 0),
-                          style: Theme.of(ctx).textTheme.labelSmall),
-                      onTap: () {
-                        Navigator.of(ctx).push(MaterialPageRoute(
-                          builder: (_) => ChatScreen(controller: c, thread: t),
-                        ));
-                      },
                     );
                   },
                 ),
@@ -599,168 +1003,283 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _statusTab(BuildContext context, ItellController c) {
-    final cs = Theme.of(context).colorScheme;
+    final p = GlassPalette.of(context);
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
       children: [
-        Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    CircleAvatar(
-                      backgroundColor: (c.bleConnected ? Colors.green : cs.outline).withValues(alpha: 0.15),
-                      child: Icon(Icons.smartphone_rounded,
-                          color: c.bleConnected ? Colors.green : cs.onSurfaceVariant),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(c.device?.name ?? 'Android',
-                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                          Text(
-                            c.bleConnected
-                                ? 'اتصال BLE فعال'
-                                : (c.bleDetail.isNotEmpty
-                                    ? c.bleDetail
-                                    : (c.bleScanning ? 'در حال جستجو…' : 'قطع')),
-                            style: TextStyle(fontSize: 12, color: c.bleConnected ? Colors.green : cs.onSurfaceVariant),
+        GlassPanel(
+          radius: 26,
+          blur: 18,
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  GlassIconBadge(
+                    icon: Icons.smartphone_rounded,
+                    size: 46,
+                    radius: 16,
+                    gradient: c.bleConnected ? p.successGradient : p.violetGradient,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          c.device?.name ?? 'Android',
+                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: p.text),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          c.bleConnected
+                              ? 'اتصال BLE فعال'
+                              : (c.bleDetail.isNotEmpty
+                                  ? c.bleDetail
+                                  : (c.bleScanning ? 'در حال جستجو…' : 'قطع')),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: c.bleConnected ? p.green : p.muted,
                           ),
-                        ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (c.bleConnected)
+                    GlassPanel(
+                      radius: 100,
+                      blur: 10,
+                      shadow: false,
+                      gloss: false,
+                      tint: p.green,
+                      tintStrength: 0.22,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      child: Text(
+                        'آنلاین',
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: p.green),
                       ),
                     ),
-                  ],
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'سیم‌کارت تعریف‌شده روی اندروید',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: p.text),
+              ),
+              const SizedBox(height: 8),
+              SegmentedButton<int>(
+                style: ButtonStyle(
+                  backgroundColor: WidgetStateProperty.resolveWith(
+                    (s) => s.contains(WidgetState.selected)
+                        ? p.accent.withValues(alpha: 0.18)
+                        : Colors.white.withValues(alpha: p.dark ? 0.06 : 0.42),
+                  ),
+                  foregroundColor: WidgetStateProperty.resolveWith(
+                    (s) => s.contains(WidgetState.selected) ? p.accent : p.text,
+                  ),
+                  side: WidgetStatePropertyAll(BorderSide(color: p.glassBorder)),
+                  shape: WidgetStatePropertyAll(
+                    RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                  textStyle: const WidgetStatePropertyAll(
+                    TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
                 ),
-                const SizedBox(height: 14),
-                const Text('سیم‌کارت تعریف‌شده روی اندروید', style: TextStyle(fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                SegmentedButton<int>(
-                  segments: const [
-                    ButtonSegment(value: -1, label: Text('همه')),
-                    ButtonSegment(value: 0, label: Text('سیم ۱')),
-                    ButtonSegment(value: 1, label: Text('سیم ۲')),
-                  ],
-                  selected: {c.selectedSimSlot},
-                  onSelectionChanged: c.bleConnected ? (v) => c.setSimSlot(v.first) : null,
-                ),
-                const SizedBox(height: 14),
-                const Text('قدرت سیگنال بلوتوث'),
-                const SizedBox(height: 6),
-                Row(
-                  children: List.generate(5, (i) => Expanded(
+                segments: const [
+                  ButtonSegment(value: -1, label: Text('همه')),
+                  ButtonSegment(value: 0, label: Text('سیم ۱')),
+                  ButtonSegment(value: 1, label: Text('سیم ۲')),
+                ],
+                selected: {c.selectedSimSlot},
+                onSelectionChanged: c.bleConnected ? (v) => c.setSimSlot(v.first) : null,
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'قدرت سیگنال بلوتوث',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: p.text),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: List.generate(
+                  5,
+                  (i) => Expanded(
                     child: Container(
                       height: 8,
                       margin: const EdgeInsets.symmetric(horizontal: 3),
                       decoration: BoxDecoration(
-                        color: i < c.signal ? Colors.green : cs.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(4),
+                        color: i < c.signal
+                            ? null
+                            : (p.dark ? Colors.white.withValues(alpha: 0.10) : const Color(0xFFDCE7F8)),
+                        gradient: i < c.signal
+                            ? LinearGradient(colors: [p.accent2, p.accent])
+                            : null,
+                        borderRadius: BorderRadius.circular(5),
+                        boxShadow: i < c.signal
+                            ? [BoxShadow(color: p.accent.withValues(alpha: 0.35), blurRadius: 8)]
+                            : null,
                       ),
                     ),
-                  )),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: c.rescan,
-                      icon: const Icon(Icons.refresh_rounded, size: 18),
-                      label: const Text('اتصال مجدد'),
-                    ),
-                    const SizedBox(width: 10),
-                    OutlinedButton.icon(
-                      onPressed: () => c.requestSync(),
-                      icon: const Icon(Icons.sync_rounded, size: 18),
-                      label: const Text('همگام‌سازی'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-        Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.usb_rounded, color: c.adbConnected ? Colors.green : cs.onSurfaceVariant),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text(
-                        'اشکال‌زدایی بی‌سیم (Wireless Debugging)',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  c.adbConnected
-                      ? 'ADB متصل است${c.adbHost.isNotEmpty ? ' • ${c.adbHost}:${c.adbPort}' : ''}'
-                      : 'با این حالت صدای مکالمه بدون روت از طریق ADB منتقل می‌شود و دسترسی‌های گیت‌وی خودکار تنظیم می‌شوند.',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: c.adbConnected ? Colors.green : cs.onSurfaceVariant,
                   ),
                 ),
-                if (c.adbLog.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  Text(
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: GlassButton(
+                      label: 'اتصال مجدد',
+                      icon: Icons.refresh_rounded,
+                      primary: false,
+                      height: 46,
+                      fontSize: 13,
+                      onPressed: c.rescan,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: GlassButton(
+                      label: 'همگام‌سازی',
+                      icon: Icons.sync_rounded,
+                      primary: false,
+                      height: 46,
+                      fontSize: 13,
+                      onPressed: () => c.requestSync(),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        GlassPanel(
+          radius: 26,
+          blur: 18,
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  GlassIconBadge(
+                    icon: Icons.usb_rounded,
+                    size: 38,
+                    radius: 13,
+                    gradient: c.adbConnected ? p.successGradient : p.primaryGradient,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'اشکال‌زدایی بی‌سیم (Wireless Debugging)',
+                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5, color: p.text),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                c.adbConnected
+                    ? 'ADB متصل است${c.adbHost.isNotEmpty ? ' • ${c.adbHost}:${c.adbPort}' : ''}'
+                    : 'با این حالت صدای مکالمه بدون روت از طریق ADB منتقل می‌شود و دسترسی‌های گیت‌وی خودکار تنظیم می‌شوند.',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  height: 1.6,
+                  color: c.adbConnected ? p.green : p.muted,
+                ),
+              ),
+              if (c.adbLog.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: p.field,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: p.glassBorder),
+                  ),
+                  child: Text(
                     c.adbLog,
-                    style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                    style: TextStyle(fontSize: 11.5, height: 1.5, color: p.muted),
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
                   ),
-                ],
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    FilledButton.icon(
-                      onPressed: () => _showAdbSheet(context, c),
-                      icon: const Icon(Icons.link_rounded, size: 18),
-                      label: Text(c.adbConnected ? 'مدیریت اتصال ADB' : 'جفت‌سازی / اتصال'),
-                    ),
-                    const SizedBox(width: 10),
-                    if (c.adbConnected)
-                      OutlinedButton.icon(
-                        onPressed: c.adbBusy ? null : () => c.adbDisconnect(),
-                        icon: const Icon(Icons.link_off_rounded, size: 18),
-                        label: const Text('قطع'),
-                      ),
-                  ],
                 ),
               ],
-            ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: GlassButton(
+                      label: c.adbConnected ? 'مدیریت اتصال ADB' : 'جفت‌سازی / اتصال',
+                      icon: Icons.link_rounded,
+                      height: 46,
+                      fontSize: 13,
+                      onPressed: () => _showAdbSheet(context, c),
+                    ),
+                  ),
+                  if (c.adbConnected) ...[
+                    const SizedBox(width: 10),
+                    GlassButton(
+                      label: 'قطع',
+                      icon: Icons.link_off_rounded,
+                      primary: false,
+                      expand: false,
+                      height: 46,
+                      fontSize: 13,
+                      onPressed: c.adbBusy ? null : () => c.adbDisconnect(),
+                    ),
+                  ],
+                ],
+              ),
+            ],
           ),
         ),
-        Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('رویدادهای لینک (عیب‌یابی)', style: TextStyle(fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                if (c.eventFeed.isEmpty)
-                  const Text('—'),
-                for (final line in c.eventFeed.take(12))
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: Text(line, style: const TextStyle(fontSize: 10, fontFamily: 'monospace')),
+        const SizedBox(height: 12),
+        GlassPanel(
+          radius: 26,
+          blur: 18,
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.receipt_long_rounded, size: 18, color: p.accent),
+                  const SizedBox(width: 8),
+                  Text(
+                    'رویدادهای لینک (عیب‌یابی)',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: p.text),
                   ),
-              ],
-            ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: p.field,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: p.glassBorder),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (c.eventFeed.isEmpty)
+                      Text('—', style: TextStyle(fontSize: 11, color: p.muted))
+                    else
+                      for (final line in c.eventFeed.take(12))
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          child: Text(
+                            line,
+                            style: TextStyle(fontSize: 10, fontFamily: 'monospace', color: p.muted),
+                          ),
+                        ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       ],
@@ -771,7 +1290,9 @@ class _HomeScreenState extends State<HomeScreen> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      showDragHandle: true,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      barrierColor: GlassPalette.of(context).sheetBarrier,
       builder: (_) => _AdbSheet(controller: c),
     );
   }
@@ -814,133 +1335,186 @@ class _AdbSheetState extends State<_AdbSheet> {
     return ListenableBuilder(
       listenable: c,
       builder: (ctx, _) {
-        final cs = Theme.of(ctx).colorScheme;
+        final p = GlassPalette.of(ctx);
         final busy = c.adbBusy;
         final msg = _msg ?? c.adbLog;
         return Padding(
-          padding: EdgeInsets.fromLTRB(18, 0, 18, 18 + MediaQuery.of(ctx).viewInsets.bottom),
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  'اتصال با Wireless Debugging',
-                  style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 10),
-                const Text(
-                  '۱) روی اندروید: تنظیمات ← گزینه‌های برنامه‌نویس ← «اشکال‌زدایی بی‌سیم» را روشن کنید.\n'
-                  '۲) «جفت‌سازی دستگاه با کد جفت‌سازی» را بزنید؛ IP:پورت و کد ۶ رقمی نمایش داده می‌شود.\n'
-                  '۳) همان IP:پورت و کد را اینجا وارد کنید و «جفت‌سازی و اتصال» را بزنید.\n'
-                  '۴) پس از جفت‌سازی، برنامه پورت اتصال را خودش روی شبکه پیدا می‌کند؛ اگر پیدا نشد، IP:پورت صفحهٔ اصلی «اشکال‌زدایی بی‌سیم» را وارد و «اتصال خودکار/اتصال» را بزنید.',
-                  style: TextStyle(fontSize: 12.5),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _hostCtrl,
-                  textDirection: TextDirection.ltr,
-                  keyboardType: TextInputType.url,
-                  decoration: const InputDecoration(
-                    labelText: 'IP:پورت (مثلاً 192.168.1.20:37421)',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _codeCtrl,
-                  textDirection: TextDirection.ltr,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'کد ۶ رقمی جفت‌سازی',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                if (msg != null && msg.isNotEmpty)
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: cs.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(10),
+          padding: EdgeInsets.fromLTRB(12, 0, 12, 12 + MediaQuery.of(ctx).viewInsets.bottom),
+          child: GlassPanel(
+            radius: 32,
+            blur: 30,
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 44,
+                      height: 5,
+                      margin: const EdgeInsets.only(bottom: 14),
+                      decoration: BoxDecoration(
+                        color: p.dark ? Colors.white.withValues(alpha: 0.28) : const Color(0xFFB9CCEA),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
                     ),
-                    child: Text(msg, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
                   ),
-                const SizedBox(height: 12),
-                FilledButton.icon(
-                  onPressed: busy
-                      ? null
-                      : () async {
-                          final parsed = _parseHostPort(_hostCtrl.text);
-                          if (parsed == null) {
-                            setState(() => _msg = 'IP:پورت را به شکل 192.168.1.20:37421 وارد کنید');
-                            return;
-                          }
-                          final code = _codeCtrl.text.trim();
-                          if (code.length < 4) {
-                            setState(() => _msg = 'کد جفت‌سازی ۶ رقمی را وارد کنید');
-                            return;
-                          }
-                          setState(() => _msg = 'در حال جفت‌سازی…');
-                          final pair = await c.adbPair(host: parsed.$1, port: parsed.$2, code: code);
-                          if (pair['ok'] != true) {
-                            setState(() => _msg = pair['message']?.toString() ?? 'جفت‌سازی ناموفق بود');
-                            return;
-                          }
-                          setState(() => _msg = 'جفت‌سازی موفق بود؛ در حال اتصال…');
-                          final conn = await c.adbConnect(host: parsed.$1, port: 0);
-                          setState(() => _msg = conn['message']?.toString() ?? '');
-                        },
-                  icon: busy
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Icon(Icons.lock_open_rounded, size: 18),
-                  label: const Text('جفت‌سازی و اتصال'),
-                ),
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed: busy
-                      ? null
-                      : () async {
-                          final parsed = _parseHostPort(_hostCtrl.text);
-                          if (parsed == null) {
-                            setState(() => _msg = 'IP:پورت صفحهٔ اصلی «اشکال‌زدایی بی‌سیم» را وارد کنید');
-                            return;
-                          }
-                          setState(() => _msg = 'در حال اتصال به ${parsed.$1}:${parsed.$2}…');
-                          final conn = await c.adbConnect(host: parsed.$1, port: parsed.$2);
-                          setState(() => _msg = conn['message']?.toString() ?? '');
-                        },
-                  icon: const Icon(Icons.link_rounded, size: 18),
-                  label: const Text('اتصال با IP:پورت وارد شده (پورت صفحهٔ اصلی)'),
-                ),
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed: busy
-                      ? null
-                      : () async {
-                          setState(() => _msg = 'در حال جستجوی پورت اتصال روی شبکه…');
-                          final conn = await c.adbConnect();
-                          setState(() => _msg = conn['message']?.toString() ?? '');
-                        },
-                  icon: const Icon(Icons.wifi_find_rounded, size: 18),
-                  label: const Text('اتصال خودکار (پیدا کردن پورت با mDNS)'),
-                ),
-                if (c.adbConnected) ...[
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
+                  Row(
+                    children: [
+                      const GlassIconBadge(icon: Icons.usb_rounded, size: 40, radius: 13),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'اتصال با Wireless Debugging',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: p.text,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    '۱) روی اندروید: تنظیمات ← گزینه‌های برنامه‌نویس ← «اشکال‌زدایی بی‌سیم» را روشن کنید.\n'
+                    '۲) «جفت‌سازی دستگاه با کد جفت‌سازی» را بزنید؛ IP:پورت و کد ۶ رقمی نمایش داده می‌شود.\n'
+                    '۳) همان IP:پورت و کد را اینجا وارد کنید و «جفت‌سازی و اتصال» را بزنید.\n'
+                    '۴) پس از جفت‌سازی، برنامه پورت اتصال را خودش روی شبکه پیدا می‌کند؛ اگر پیدا نشد، IP:پورت صفحهٔ اصلی «اشکال‌زدایی بی‌سیم» را وارد و «اتصال خودکار/اتصال» را بزنید.',
+                    style: TextStyle(fontSize: 12.5, height: 1.7, color: p.muted),
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: _hostCtrl,
+                    textDirection: TextDirection.ltr,
+                    keyboardType: TextInputType.url,
+                    style: TextStyle(color: p.text, fontSize: 13.5),
+                    decoration: glassInput(
+                      context: ctx,
+                      label: 'IP:پورت (مثلاً 192.168.1.20:37421)',
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _codeCtrl,
+                    textDirection: TextDirection.ltr,
+                    keyboardType: TextInputType.number,
+                    style: TextStyle(color: p.text, fontSize: 13.5),
+                    decoration: glassInput(
+                      context: ctx,
+                      label: 'کد ۶ رقمی جفت‌سازی',
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (msg != null && msg.isNotEmpty)
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: p.field,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: p.glassBorder),
+                      ),
+                      child: Text(
+                        msg,
+                        style: TextStyle(fontSize: 12, height: 1.5, color: p.muted),
+                      ),
+                    ),
+                  const SizedBox(height: 14),
+                  GlassButton(
+                    label: 'جفت‌سازی و اتصال',
+                    icon: busy ? null : Icons.lock_open_rounded,
+                    height: 50,
                     onPressed: busy
                         ? null
                         : () async {
-                            await c.adbDisconnect();
-                            setState(() => _msg = 'اتصال ADB قطع شد');
+                            final parsed = _parseHostPort(_hostCtrl.text);
+                            if (parsed == null) {
+                              setState(() => _msg = 'IP:پورت را به شکل 192.168.1.20:37421 وارد کنید');
+                              return;
+                            }
+                            final code = _codeCtrl.text.trim();
+                            if (code.length < 4) {
+                              setState(() => _msg = 'کد جفت‌سازی ۶ رقمی را وارد کنید');
+                              return;
+                            }
+                            setState(() => _msg = 'در حال جفت‌سازی…');
+                            final pair = await c.adbPair(host: parsed.$1, port: parsed.$2, code: code);
+                            if (pair['ok'] != true) {
+                              setState(() => _msg = pair['message']?.toString() ?? 'جفت‌سازی ناموفق بود');
+                              return;
+                            }
+                            setState(() => _msg = 'جفت‌سازی موفق بود؛ در حال اتصال…');
+                            final conn = await c.adbConnect(host: parsed.$1, port: 0);
+                            setState(() => _msg = conn['message']?.toString() ?? '');
                           },
-                    icon: const Icon(Icons.link_off_rounded, size: 18),
-                    label: const Text('قطع اتصال ADB'),
                   ),
+                  if (busy) ...[
+                    const SizedBox(height: 10),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        minHeight: 4,
+                        backgroundColor: p.field,
+                        color: p.accent,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  GlassButton(
+                    label: 'اتصال با IP:پورت وارد شده (پورت صفحهٔ اصلی)',
+                    icon: Icons.link_rounded,
+                    primary: false,
+                    height: 48,
+                    fontSize: 13,
+                    onPressed: busy
+                        ? null
+                        : () async {
+                            final parsed = _parseHostPort(_hostCtrl.text);
+                            if (parsed == null) {
+                              setState(() => _msg = 'IP:پورت صفحهٔ اصلی «اشکال‌زدایی بی‌سیم» را وارد کنید');
+                              return;
+                            }
+                            setState(() => _msg = 'در حال اتصال به ${parsed.$1}:${parsed.$2}…');
+                            final conn = await c.adbConnect(host: parsed.$1, port: parsed.$2);
+                            setState(() => _msg = conn['message']?.toString() ?? '');
+                          },
+                  ),
+                  const SizedBox(height: 8),
+                  GlassButton(
+                    label: 'اتصال خودکار (پیدا کردن پورت با mDNS)',
+                    icon: Icons.wifi_find_rounded,
+                    primary: false,
+                    height: 48,
+                    fontSize: 13,
+                    onPressed: busy
+                        ? null
+                        : () async {
+                            setState(() => _msg = 'در حال جستجوی پورت اتصال روی شبکه…');
+                            final conn = await c.adbConnect();
+                            setState(() => _msg = conn['message']?.toString() ?? '');
+                          },
+                  ),
+                  if (c.adbConnected) ...[
+                    const SizedBox(height: 8),
+                    GlassButton(
+                      label: 'قطع اتصال ADB',
+                      icon: Icons.link_off_rounded,
+                      primary: false,
+                      height: 48,
+                      fontSize: 13,
+                      onPressed: busy
+                          ? null
+                          : () async {
+                              await c.adbDisconnect();
+                              setState(() => _msg = 'اتصال ADB قطع شد');
+                            },
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         );

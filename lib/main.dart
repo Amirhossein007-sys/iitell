@@ -4,6 +4,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'services/itell_controller.dart';
 import 'ui/screens/pairing_screen.dart';
 import 'ui/screens/home_screen.dart';
+import 'ui/theme/glass.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -46,20 +47,10 @@ class _ItellIosAppState extends State<ItellIosApp> {
         GlobalCupertinoLocalizations.delegate,
       ],
       themeMode: ThemeMode.system,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF0F766E),
-          brightness: Brightness.light,
-        ),
-      ),
-      darkTheme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF14B8A6),
-          brightness: Brightness.dark,
-        ),
-      ),
+      theme: buildGlassTheme(Brightness.light),
+      darkTheme: buildGlassTheme(Brightness.dark),
+      // Aurora backdrop sits behind every route so the frosted panels can blur it.
+      builder: (context, child) => AuroraBackground(child: child ?? const SizedBox.shrink()),
       home: _Root(controller: controller),
     );
   }
